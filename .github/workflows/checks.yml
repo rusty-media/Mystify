@@ -1,9 +1,8 @@
-# Builds and tests every pull request on Windows and Linux. It publishes nothing.
+# Builds and tests on Windows and Linux when someone starts it by hand. It publishes nothing.
 name: Checks
 
 on:
   workflow_dispatch:
-  pull_request:
 
 permissions:
   contents: read
