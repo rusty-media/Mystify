@@ -14,6 +14,19 @@ pub struct Vec2 {
     pub y: f32,
 }
 
+/// Distances from the edges of the window, in points.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Insets {
+    /// From the left edge.
+    pub left: f32,
+    /// From the top edge.
+    pub top: f32,
+    /// From the right edge.
+    pub right: f32,
+    /// From the bottom edge.
+    pub bottom: f32,
+}
+
 /// Creates a [`Vec2`].
 pub const fn vec2(x: f32, y: f32) -> Vec2 {
     Vec2 { x, y }

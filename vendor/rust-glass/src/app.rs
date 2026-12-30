@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::event::{ElementState, Ime, MouseButton, MouseScrollDelta, WindowEvent};
-use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopBuilder, EventLoopProxy};
 use winit::keyboard::{Key as WKey, KeyCode, NamedKey, PhysicalKey};
 use winit::window::Theme as WinitTheme;
 use winit::window::{CursorIcon, Window, WindowId};
@@ -127,6 +127,9 @@ pub trait App {
     /// ends there. Drop every handle from [`Self::host_window`], or it stays open.
     fn window_dropped(&mut self) {}
     /// A [`Waker`] was used. Runs at once, also while the window is hidden or gets no frames.
+    ///
+    /// Not on Android while the app is paused: winit hands on no wake-ups between the activity
+    /// going to the background and coming back, so what runs here has to have another driver then.
     fn woken(&mut self, _ctx: &mut Context) {}
     /// Called last, when the window is gone. Slow goodbyes belong here.
     fn closed(&mut self) {}
@@ -534,19 +537,71 @@ struct Host<A: App> {
     peaks: Peaks,
     trace: Option<Trace>,
     window_dark: Option<bool>,
+    #[cfg(target_os = "android")]
+    android: crate::android::Bridge,
 }
 
 /// Opens a window and runs `app` until the window closes.
+///
+/// On Android there is no `main` that can open a window; use [`run_android`] from `android_main`.
 ///
 /// # Errors
 ///
 /// Returns an error when the window or the GPU cannot be set up.
 pub fn run(options: Options, app: impl App + 'static) -> Result<(), String> {
-    let start = Instant::now();
+    #[cfg(target_os = "android")]
+    {
+        let _ = (options, app);
+        Err("on Android, start with run_android from android_main".into())
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        #[allow(unused_mut)]
+        let mut builder = EventLoop::<HostEvent>::with_user_event();
+        // A program that starts hidden leaves the keyboard to the one in use.
+        #[cfg(target_os = "macos")]
+        winit::platform::macos::EventLoopBuilderExtMacOS::with_activate_ignoring_other_apps(&mut builder, options.visible);
+        run_with(builder, options, app)
+    }
+}
+
+/// Runs `app` in the activity `android`, until it ends. Call it from `android_main`, once: the
+/// event loop of winit can be made once in a process, and `android_main` may run again when Android
+/// brings the activity back, which then needs a new process.
+///
+/// What is different from [`run`]:
+///
+/// - Android takes the drawing surface away whenever the app is not in front, and gives a new one
+///   back. The window is let go then and made again, while the GPU, the images and the glyphs stay.
+///   [`App::window_dropped`] and [`App::host_window`] mark the two.
+/// - The window fills the screen, so [`Options::size`], [`Options::icon`] and the title bar settings
+///   do nothing. Set [`Options::min_size`] to what the smallest phone has in points, about 320 by
+///   480: the interface is drawn smaller to fit a window that has less room than that.
+/// - Text goes in through the keyboard of Android, see [`Event::Field`]. Screen readers are not
+///   served: accesskit has no Android adapter in the version that is used here.
+/// - [`Context::safe_area`] and [`Context::keyboard_height`] tell what the system covers.
+/// - The back button and gesture arrive as [`Event::Back`].
+/// - winit hands on no [`Waker`] wake-ups between the app going to the background and coming
+///   back, so [`App::woken`] does not run then. Upkeep that has to go on needs a thread of its own.
+///
+/// # Errors
+///
+/// Returns an error when the window or the GPU cannot be set up.
+#[cfg(target_os = "android")]
+pub fn run_android(android: winit::platform::android::activity::AndroidApp, options: Options, app: impl App + 'static) -> Result<(), String> {
+    use winit::platform::android::EventLoopBuilderExtAndroid;
     let mut builder = EventLoop::<HostEvent>::with_user_event();
-    // A program that starts hidden leaves the keyboard to the one in use.
-    #[cfg(target_os = "macos")]
-    winit::platform::macos::EventLoopBuilderExtMacOS::with_activate_ignoring_other_apps(&mut builder, options.visible);
+    builder.with_android_app(android.clone());
+    run_with(builder, options, app, crate::android::Bridge::new(android))
+}
+
+fn run_with(
+    mut builder: EventLoopBuilder<HostEvent>,
+    options: Options,
+    app: impl App + 'static,
+    #[cfg(target_os = "android")] android: crate::android::Bridge,
+) -> Result<(), String> {
+    let start = Instant::now();
     let el = builder.build().map_err(|e| e.to_string())?;
     let proxy = el.create_proxy();
     let wake_proxy = proxy.clone();
@@ -580,7 +635,11 @@ pub fn run(options: Options, app: impl App + 'static) -> Result<(), String> {
         peaks: Peaks::default(),
         trace: Trace::open(),
         window_dark: None,
+        #[cfg(target_os = "android")]
+        android,
     };
+    // The keyboard of Android keeps its own copy of the text, which the focused field has to match.
+    host.ctx.field_sync = cfg!(target_os = "android");
     let ran = el.run_app(&mut host).map_err(|e| e.to_string());
     host.app.closed();
     ran?;
@@ -752,6 +811,11 @@ impl<A: App> Host<A> {
             }
             return;
         }
+        self.park();
+    }
+
+    /// Lets go of the window and its surface, and keeps what is costly to make again.
+    fn park(&mut self) {
         let Some(Live { window, gpu, config, renderer, .. }) = self.live.take() else { return };
         if window.fullscreen().is_none() {
             let size = window.inner_size().to_logical(window.scale_factor());
@@ -843,6 +907,11 @@ impl<A: App> Host<A> {
         let ppp = pixels_per_point(PhysicalSize { width, height }, scale, self.app.zoom(), self.options.min_size);
         self.ctx.zoom = ppp / scale as f32;
         let size = vec2(width as f32, height as f32) / ppp;
+        #[cfg(target_os = "android")]
+        {
+            let (safe, keyboard) = self.android.insets(PhysicalSize { width, height }, ppp);
+            self.ctx.set_safe_area(safe, keyboard);
+        }
         let mut events = std::mem::take(&mut self.events);
         // Track cursor position globally on Windows while MMB autoscroll is active so
         // moving over the titlebar (HTCAPTION) or taskbar keeps scrolling smoothly.
@@ -876,6 +945,8 @@ impl<A: App> Host<A> {
                 self.present = true;
             }
         }
+        #[cfg(target_os = "android")]
+        self.android.after_frame(&self.ctx, time);
         if self.ctx.accessibility() {
             let (ctx, title) = (&self.ctx, &self.options.title);
             live.access.update_if_active(|| ctx.access_update(title));
@@ -937,12 +1008,31 @@ impl<A: App> Host<A> {
                     live.config.width = 0;
                     t
                 }
-                C::Outdated | C::Lost => {
+                C::Outdated => {
                     log::warn!("surface outdated or lost, reconfiguring");
                     live.surface.configure(&live.gpu.device, &live.config);
                     self.redraw = true;
                     return;
                 }
+                C::Lost => {
+                    log::warn!("surface outdated or lost, reconfiguring");
+                    // On Android a surface that is lost has to be made again, from the window that
+                    // is still there. If Android is taking the window away, `suspended` follows.
+                    #[cfg(target_os = "android")]
+                    match live.gpu.instance.create_surface(live.window.clone()) {
+                        Ok(surface) => live.surface = surface,
+                        Err(e) => {
+                            log::warn!("no new surface: {e}");
+                            return;
+                        }
+                    }
+                    live.surface.configure(&live.gpu.device, &live.config);
+                    self.redraw = true;
+                    return;
+                }
+                // Nothing to draw on while Android covers the window; it says when that ends.
+                #[cfg(target_os = "android")]
+                C::Occluded => return,
                 _ => {
                     self.redraw = !live.window.is_minimized().unwrap_or(false);
                     return;
@@ -1192,8 +1282,27 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
         self.clipboard = None;
     }
 
+    /// Android takes the surface away when the app is not in front. winit says so, and a window
+    /// that is still drawn to after that makes the GPU driver fail.
+    fn suspended(&mut self, _: &ActiveEventLoop) {
+        #[cfg(target_os = "android")]
+        self.park();
+    }
+
     fn resumed(&mut self, el: &ActiveEventLoop) {
-        if self.live.is_some() || self.parked.is_some() {
+        if self.live.is_some() {
+            return;
+        }
+        if self.parked.is_some() {
+            // A new surface, perhaps of another size, for the same GPU, images and glyphs.
+            self.was_idle = false;
+            self.idle_since = None;
+            self.reopen(el);
+            if let Some(l) = &self.live {
+                self.present = true;
+                self.redraw = true;
+                self.events.push(Event::Focus(l.window.has_focus()));
+            }
             return;
         }
         match self.create(el) {
@@ -1341,6 +1450,16 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
                     } else if !matches!(event.physical_key, PhysicalKey::Code(KeyCode::AltLeft | KeyCode::AltRight)) {
                         self.alt_code.clear();
                     }
+                }
+                // The back button and gesture of Android arrive as a key.
+                if cfg!(target_os = "android")
+                    && matches!(event.logical_key, WKey::Named(NamedKey::BrowserBack | NamedKey::GoBack))
+                {
+                    if !event.repeat {
+                        self.events.push(Event::Back);
+                        self.redraw = true;
+                    }
+                    return;
                 }
                 if let Some(k) = self.key(&event.logical_key, event.physical_key) {
                     if k == Key::Char('v') && m.command {
@@ -1553,6 +1672,19 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
             self.wake_at = None;
             self.redraw = true;
         }
+        #[cfg(target_os = "android")]
+        {
+            // winit drops what the keyboard and the system bars report, but it wakes up for them.
+            if let Some(ev) = self.android.text_event(now.duration_since(self.start).as_secs_f64()) {
+                self.events.push(ev);
+                self.redraw = true;
+            }
+            let size = live.window.inner_size();
+            let ppp = pixels_per_point(size, live.window.scale_factor(), self.app.zoom(), self.options.min_size);
+            if self.android.insets(size, ppp) != (self.ctx.safe_area(), self.ctx.keyboard_height()) {
+                self.redraw = true;
+            }
+        }
         if self.redraw {
             // The software renderer is too slow for more than its fixed rate.
             let refresh = (!self.paced && live.renderer.is_some()).then(|| refresh_interval(&live.window)).flatten();
@@ -1581,6 +1713,12 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
                 live.window.request_redraw();
             }
             let soon = now + Duration::from_millis(8);
+            until = Some(until.map_or(soon, |at| at.min(soon)));
+        }
+        // The keyboard takes over a state in its own time, and says nothing when it has.
+        #[cfg(target_os = "android")]
+        if self.android.settling() {
+            let soon = now + Duration::from_millis(30);
             until = Some(until.map_or(soon, |at| at.min(soon)));
         }
         el.set_control_flow(match until {
@@ -2129,7 +2267,9 @@ fn open_url(u: &str) {
         .arg(u)
         .spawn()
         .map(|_| ());
-    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    #[cfg(target_os = "android")]
+    let r = crate::android::open_url(u).map_err(std::io::Error::other);
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "android")))]
     let r = std::process::Command::new("xdg-open")
         .arg(u)
         .spawn()

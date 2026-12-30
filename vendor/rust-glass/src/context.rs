@@ -8,7 +8,7 @@ use std::hash::{Hash, Hasher};
 use crate::accessibility::{Access, Action, LayerInfo, Node, Role};
 use crate::animation::{Spring, Spring2d, SpringRect, Tuning};
 use crate::color::Color;
-use crate::geometry::{Rect, Vec2, vec2};
+use crate::geometry::{Insets, Rect, Vec2, vec2};
 use crate::input::{Event, Input, Key};
 use crate::material::Glass;
 use crate::paint::{ImageId, Paint, Painter};
@@ -235,6 +235,9 @@ pub enum HostCommand {
 
 /// Wakes the window from another thread, for example when a download
 /// finishes. Get one from [`Context::waker`]. Cloning is cheap.
+///
+/// On Android, winit drops these between the app going to the background and coming back, and
+/// [`App::woken`](crate::App::woken) does not run then.
 #[derive(Clone)]
 pub struct Waker(pub(crate) std::sync::Arc<dyn Fn() + Send + Sync>);
 
@@ -311,6 +314,12 @@ pub struct Context {
     /// Caret of the focused text field, where an input method shows its
     /// candidates. The field sets it every frame it has focus.
     pub ime_area: Option<Rect>,
+    /// The focused text field, set while `field_sync` is on.
+    pub(crate) field: Option<crate::input::FocusedField>,
+    /// A host that keeps an input method in step with the focused field asks for it here.
+    pub(crate) field_sync: bool,
+    safe_area: Insets,
+    keyboard: f32,
     next_image: u32,
     /// State by id: the value, and the frame and time it was last used.
     states: HashMap<(Id, TypeId), Stored>,
@@ -425,6 +434,10 @@ impl Context {
             uploads: Vec::new(),
             removed_images: Vec::new(),
             ime_area: None,
+            field: None,
+            field_sync: false,
+            safe_area: Insets::default(),
+            keyboard: 0.0,
             next_image: 1,
             states: HashMap::new(),
             retention: 90.0,
@@ -493,6 +506,7 @@ impl Context {
         self.repaint_at = None;
         self.hidden = 0;
         self.ime_area = None;
+        self.field = None;
         self.reveal_rect = None;
         let prev_pointer = self.input.pointer;
         self.input.begin(events, time);
@@ -838,6 +852,26 @@ impl Context {
     /// something animates. An idle window draws nothing.
     pub fn request_repaint(&mut self) {
         self.repaint = true;
+    }
+    /// How far the window reaches under what the system covers: status and
+    /// navigation bars, a camera cutout, rounded corners. Keep what matters out
+    /// of it. Zero except on Android, and until the first frame there.
+    pub fn safe_area(&self) -> Insets {
+        self.safe_area
+    }
+    /// The height of the on screen keyboard at the bottom of the window, in
+    /// points. Zero while it is hidden, and wherever there is none.
+    pub fn keyboard_height(&self) -> f32 {
+        self.keyboard
+    }
+    /// Sets [`Self::safe_area`] and [`Self::keyboard_height`]. The window host
+    /// does it on Android; a test can do it to see a layout with insets.
+    pub fn set_safe_area(&mut self, safe_area: Insets, keyboard: f32) {
+        if (safe_area, keyboard) != (self.safe_area, self.keyboard) {
+            self.repaint = true;
+        }
+        self.safe_area = safe_area;
+        self.keyboard = keyboard;
     }
     /// Returns `true` if another frame was asked for.
     pub fn wants_repaint(&self) -> bool {
