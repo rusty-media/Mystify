@@ -12,7 +12,9 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
-const RELEASES_API: &str = "https://api.github.com/repos/Angelydapeely56/Mystify/releases/latest";
+/// The repository this copy is built from. Its releases replace the running program, so never name
+/// one that somebody else publishes to.
+const RELEASES_API: &str = "https://api.github.com/repos/thanhngochoang/Mystify/releases/latest";
 const MAX_UPDATE_BYTES: u64 = 400 * 1024 * 1024;
 
 #[derive(Clone, Debug, serde::Deserialize)]
@@ -114,12 +116,17 @@ fn http_client(seconds: u64) -> Result<reqwest::blocking::Client, String> {
 
 fn fetch_latest() -> Result<Option<UpdateRelease>, String> {
     let client = http_client(18)?;
-    let release: ReleaseJson = client
+    let response = client
         .get(RELEASES_API)
         .header("Accept", "application/vnd.github+json")
         .header("Cache-Control", "no-cache")
         .send()
-        .map_err(|e| format!("update check: {e}"))?
+        .map_err(|e| format!("update check: {e}"))?;
+    // GitHub answers this while the repository has no release yet.
+    if response.status() == reqwest::StatusCode::NOT_FOUND {
+        return Ok(None);
+    }
+    let release: ReleaseJson = response
         .error_for_status()
         .map_err(|e| format!("update check: {e}"))?
         .json()
