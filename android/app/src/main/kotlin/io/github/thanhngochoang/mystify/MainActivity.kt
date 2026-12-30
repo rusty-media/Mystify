@@ -7,6 +7,7 @@ import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -14,6 +15,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.Process
 import android.util.Log
+import android.view.KeyEvent
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
@@ -91,6 +93,16 @@ class MainActivity : GameActivity() {
             Process.killProcess(Process.myPid())
         }.start()
         super.onDestroy()
+    }
+
+    /**
+     * Headset buttons go to the window in front first, and the event loop in Rust says that it took
+     * every key but volume. So they are handed to the system, which gives them to the playing app.
+     */
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (!isMediaButton(event.keyCode)) return super.dispatchKeyEvent(event)
+        getSystemService(AudioManager::class.java).dispatchMediaKeyEvent(event)
+        return true
     }
 
     // ---- Called from Rust (any thread) ----
