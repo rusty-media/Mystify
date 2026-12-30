@@ -1,4 +1,4 @@
-# Builds and tests on Windows and Linux when someone starts it by hand. It publishes nothing.
+# Builds and tests on Windows, Linux and macOS when someone starts it by hand. It publishes nothing.
 name: Checks
 
 on:
@@ -15,6 +15,9 @@ jobs:
   test:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
+    env:
+      # The oldest macOS that the app runs on. Other systems do not read it.
+      MACOSX_DEPLOYMENT_TARGET: "12.0"
     strategy:
       # A problem on one system says nothing about the other.
       fail-fast: false
@@ -24,6 +27,8 @@ jobs:
             os: windows-latest
           - name: Linux
             os: ubuntu-22.04
+          - name: macOS
+            os: macos-15
     steps:
       - uses: actions/checkout@v4
       - name: Linux libraries
@@ -38,9 +43,9 @@ jobs:
       - name: Test
         run: cargo test --locked --no-fail-fast -p rust-glass -p mystify -p mystify-player -p mystify-audio -p mystify-core -p mystify-proto
       # WGSL is only compiled when the program starts, so draw once on a software adapter: WARP
-      # on Windows, lavapipe on Linux.
+      # on Windows, lavapipe on Linux. macOS has none.
       - name: Draw on a software adapter
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && runner.os != 'macOS' }}
         run: cargo test --locked --no-fail-fast -p rust-glass -p mystify -p mystify-player -p mystify-audio -p mystify-core -p mystify-proto --tests see_through_glass -- --ignored --nocapture
       - name: Build
         if: ${{ !cancelled() }}
@@ -57,4 +62,13 @@ jobs:
         with:
           name: mystify-linux
           path: mystify-linux.tar.gz
+          if-no-files-found: error
+      - name: Make the disk image
+        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        run: ./scripts/package-macos.sh
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        with:
+          name: mystify-macos
+          path: dist/macos/
           if-no-files-found: error
