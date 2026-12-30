@@ -453,7 +453,7 @@ impl Desk {
                 ui,
                 "friends-toggle",
                 sub(a, x, 14., 36., 36.),
-                Icon::User,
+                Icon::Friends,
                 tr("Listening activity"),
                 self.v.pane == Pane::Friends,
             ) {

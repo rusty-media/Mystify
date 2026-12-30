@@ -13,7 +13,7 @@ impl BarTool {
             Details => (Icon::TrackDetails, "Song details", Some(Pane::Details)),
             Devices => (Icon::Connect, "Devices", Some(Pane::Connect)),
             Output => (Icon::Volume, "Audio output", Some(Pane::AudioOutput)),
-            Friends => (Icon::User, "Listening activity", Some(Pane::Friends)),
+            Friends => (Icon::Friends, "Listening activity", Some(Pane::Friends)),
             Pitch => (Icon::Sliders, "Pitch shifter", None),
             Mini => (Icon::ArrowsIn, "Mini player", None),
             Full => (Icon::ArrowsOut, "Full screen", None),
