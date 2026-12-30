@@ -20,6 +20,8 @@ use std::time::{Duration, Instant};
 // The pages for phones, which come next, take their colors from here.
 #[allow(dead_code)]
 mod colors;
+#[cfg(test)]
+mod pictures;
 
 static HOST: OnceLock<Arc<dyn Host>> = OnceLock::new();
 static UPKEEP: Upkeep = Upkeep::new();
