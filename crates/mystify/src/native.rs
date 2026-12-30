@@ -38,6 +38,15 @@ pub fn alert(title: &str, text: &str) -> std::process::Command {
     command
 }
 
+/// Like [`alert`], with two buttons. It prints the one that was chosen, the second by default.
+#[cfg(target_os = "macos")]
+pub fn ask(title: &str, text: &str, first: &str, second: &str) -> std::process::Command {
+    const SCRIPT: &str = "on run argv\nset answer to display alert (item 1 of argv) message (item 2 of argv) buttons {item 3 of argv, item 4 of argv} default button 2\nreturn button returned of answer\nend run";
+    let mut command = std::process::Command::new("/usr/bin/osascript");
+    command.args(["-e", SCRIPT, title, text, first, second]);
+    command
+}
+
 #[cfg(not(windows))]
 fn printed_path(out: std::process::Output) -> Option<String> {
     let path = String::from_utf8_lossy(&out.stdout).trim().to_string();

@@ -562,7 +562,8 @@ impl TextEngine {
         } else {
             (self.sans.clone(), self.sans_companion.clone())
         };
-        let mut attrs = Attrs::new().family(Family::Name(&family)).weight(CtWeight(st.weight.value()));
+        let weight = drawn_weight(&mut self.fonts, &family, CtWeight(st.weight.value()));
+        let mut attrs = Attrs::new().family(Family::Name(&family)).weight(weight);
         if display && st.weight == Weight::Black {
             // Spotify's large display headings use tighter tracking.
             attrs = attrs.letter_spacing(-0.04);
@@ -757,6 +758,22 @@ impl TextEngine {
     pub(crate) fn needs_rebuild(&self) -> bool {
         self.full
     }
+}
+
+/// The weight to ask `family` for. A font without a medium weight draws it as regular: asked for
+/// medium, cosmic-text would pass it over for any font of the system that has one, as macOS does.
+fn drawn_weight(fonts: &mut FontSystem, family: &str, weight: CtWeight) -> CtWeight {
+    if weight != CtWeight::MEDIUM {
+        return weight;
+    }
+    let query = fontdb::Query { families: &[Family::Name(family)], weight, ..Default::default() };
+    let Some(id) = fonts.db().query(&query) else { return weight };
+    if fonts.db().face(id).is_none_or(|face| face.weight != CtWeight::NORMAL) {
+        return weight;
+    }
+    // A variable font can have every weight.
+    let fixed = fonts.get_font(id, weight).is_some_and(|font| font.as_swash().variations().next().is_none());
+    if fixed { CtWeight::NORMAL } else { weight }
 }
 
 /// Chooses the font of the characters that `family` lacks, before cosmic-text does. It only takes

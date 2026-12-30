@@ -97,7 +97,7 @@ fn asset_name(version: &str) -> String {
 
 #[cfg(target_os = "macos")]
 fn asset_name(version: &str) -> String {
-    format!("Mystify-{version}-macos-universal.zip")
+    format!("Mystify-{version}-macos-arm64.dmg")
 }
 
 #[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]
@@ -433,45 +433,76 @@ rm -rf {dir}
     )
 }
 
+/// A disk image that is open at a folder of ours, out of sight of the Finder.
+#[cfg(target_os = "macos")]
+struct OpenImage(PathBuf);
+
+#[cfg(target_os = "macos")]
+impl OpenImage {
+    fn open(image: &Path, at: PathBuf) -> Result<Self, String> {
+        fs::create_dir_all(&at).map_err(|e| format!("updates folder: {e}"))?;
+        let done = hdiutil(&["attach", "-readonly", "-nobrowse", "-noautoopen", "-mountpoint"], &[&at, image]);
+        // Also closes one that was opened halfway.
+        let open = Self(at);
+        if done { Ok(open) } else { Err(tr("Couldn't unpack the update").into()) }
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl Drop for OpenImage {
+    fn drop(&mut self) {
+        // The system can still be busy with what was just read. Only an empty folder goes away, so
+        // nothing is lost if it stays open.
+        for how in [&["detach"][..], &["detach"], &["detach"], &["detach", "-force"]] {
+            if fs::remove_dir(&self.0).is_ok() || !self.0.exists() {
+                return;
+            }
+            if !hdiutil(how, &[&self.0]) {
+                std::thread::sleep(Duration::from_millis(400));
+            }
+        }
+        let _ = fs::remove_dir(&self.0);
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn hdiutil(what: &[&str], paths: &[&Path]) -> bool {
+    std::process::Command::new("/usr/bin/hdiutil")
+        .args(what)
+        .args(paths)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+/// Copies the app in a disk image to `to`.
+#[cfg(target_os = "macos")]
+fn app_from_image(image: &Path, to: &Path) -> Result<(), String> {
+    let dir = to.parent().ok_or("invalid updates folder")?;
+    let open = OpenImage::open(image, dir.join(format!("image-{}", unique_suffix())))?;
+    let app = open.0.join("Mystify.app");
+    if !app.is_dir() {
+        return Err(tr("Update archive has no Mystify.app").into());
+    }
+    let copied = std::process::Command::new("/usr/bin/ditto").arg(&app).arg(to).status();
+    if copied.is_ok_and(|s| s.success()) { Ok(()) } else { Err(tr("Couldn't unpack the update").into()) }
+}
+
 #[cfg(target_os = "macos")]
 fn finalize_update(r: &UpdateRelease, part: &Path) -> Result<StagedInstall, String> {
     let work = update_dir();
-    fs::create_dir_all(&work).map_err(|e| format!("updates folder: {e}"))?;
-    let extract = work.join(format!("extract-{}", unique_suffix()));
-    fs::create_dir_all(&extract).map_err(|e| format!("updates folder: {e}"))?;
-    let status = std::process::Command::new("/usr/bin/ditto")
-        .args(["-x", "-k"])
-        .arg(part)
-        .arg(&extract)
-        .status()
-        .map_err(|e| format!("unzip update: {e}"))?;
-    if !status.success() {
-        let _ = fs::remove_dir_all(&extract);
-        let _ = fs::remove_file(part);
-        return Err(tr("Couldn't unpack the update").into());
-    }
-    let mut app = None;
-    if let Ok(entries) = fs::read_dir(&extract) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.extension().and_then(|e| e.to_str()) == Some("app") {
-                app = Some(path);
-                break;
-            }
-        }
-    }
-    let Some(found) = app else {
-        let _ = fs::remove_dir_all(&extract);
-        let _ = fs::remove_file(part);
-        return Err(tr("Update archive has no Mystify.app").into());
-    };
     let new_app = work.join(format!("Mystify-{}.app", r.version));
     if new_app.exists() {
         let _ = fs::remove_dir_all(&new_app);
     }
-    fs::rename(&found, &new_app).map_err(|e| format!("stage app: {e}"))?;
-    let _ = fs::remove_dir_all(&extract);
+    let copied = app_from_image(part, &new_app);
     let _ = fs::remove_file(part);
+    if let Err(e) = copied {
+        let _ = fs::remove_dir_all(&new_app);
+        return Err(e);
+    }
 
     let current = mac_app_bundle()?;
     let parent = current.parent().ok_or("invalid app location")?;
@@ -761,6 +792,10 @@ impl Updater {
         if self.checking() || self.offer.is_some() || self.available.is_some() || self.transfer.is_some() || self.restarting {
             return;
         }
+        #[cfg(target_os = "macos")]
+        if mac_place::uninstalled() {
+            return;
+        }
         self.quiet_check = true;
         let (tx, rx) = mpsc::channel();
         self.check_rx = Some(rx);
@@ -773,6 +808,12 @@ impl Updater {
     /// Manual check triggered from Settings. Opens the update sheet if a newer release exists.
     pub fn check_now(&mut self) {
         if self.offer.is_some() || self.transfer.is_some() || self.restarting {
+            return;
+        }
+        // An update would go to another place, next to the copy that is running.
+        #[cfg(target_os = "macos")]
+        if mac_place::uninstalled() {
+            self.status = tr("Move Mystify to Applications to get updates").into();
             return;
         }
         if let Some(release) = self.available.clone() {
@@ -1851,5 +1892,38 @@ mod tests {
         // The staged app is gone, or cannot be moved: the old one stays.
         assert_eq!(run_mac_helper(false, true, false), done("old"));
         assert_eq!(run_mac_helper(true, true, true), done("old"));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn an_update_comes_out_of_its_disk_image() {
+        let dir = std::env::temp_dir().join(format!("mystify image-{}", unique_suffix()));
+        let image = |name: &str, app: &str| {
+            let from = dir.join(name);
+            fs::create_dir_all(from.join(app)).unwrap();
+            fs::write(from.join(app).join("version"), "new").unwrap();
+            let to = dir.join(format!("{name}.dmg"));
+            let made = (0..3).any(|_| hdiutil(&["create", "-ov", "-format", "UDZO", "-volname", "Mystify", "-srcfolder"], &[&from, &to]));
+            assert!(made, "hdiutil makes an image");
+            // The name of a download that is not finished.
+            let part = dir.join(format!("{name}.dmg.1.part"));
+            fs::rename(to, &part).unwrap();
+            part
+        };
+        let work = dir.join("updates");
+        fs::create_dir_all(&work).unwrap();
+        let new = work.join("Mystify-9.app");
+
+        app_from_image(&image("good", "Mystify.app"), &new).unwrap();
+        assert_eq!(fs::read_to_string(new.join("version")).unwrap(), "new");
+        fs::remove_dir_all(&new).unwrap();
+
+        assert!(app_from_image(&image("other", "Other.app"), &new).is_err());
+        let broken = dir.join("broken.dmg");
+        fs::write(&broken, [7; 4096]).unwrap();
+        assert!(app_from_image(&broken, &new).is_err());
+
+        assert_eq!(fs::read_dir(&work).unwrap().count(), 0, "every image is closed again");
+        let _ = fs::remove_dir_all(&dir);
     }
 }

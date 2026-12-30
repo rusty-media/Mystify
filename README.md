@@ -39,6 +39,7 @@ Everything you expect from a daily music player lives in one native window: your
    ```powershell
    Get-FileHash -Algorithm SHA256 -LiteralPath '.\Mystify-0.9.9-Setup.exe'
    ```
+   On a **Mac with Apple silicon** (macOS 12 or newer), download **`Mystify-*-macos-arm64.dmg`** from [the releases of this repository](https://github.com/thanhngochoang/Mystify/releases/latest), open it and drag Mystify into Applications. The app is not notarized by Apple, so macOS blocks it the first time: open **System Settings → Privacy & Security** and choose **Open Anyway**. After an update, macOS may ask again whether Mystify may use the Keychain, where the key to your login is.
 3. Launch Mystify, sign in with your Spotify account, and pick **This computer** in **Devices** to play audio natively. *(Features like Lossless/FLAC audio require a compatible Spotify Premium plan.)*
 
 > **Support development:** Mystify is free and open-source, and every feature stays free for everyone. If you use Mystify daily and want to help support development, you can sponsor on GitHub or leave a voluntary tip on Ko-fi:
@@ -160,10 +161,10 @@ Cargo outputs the binary to `target/release/Mystify.exe`.
 
 A build of your own does not look for updates. To turn that on, set `MYSTIFY_RELEASES_API` to `https://api.github.com/repos/<owner>/<repo>/releases/latest` while building. The Release workflow takes it from the repository variable `RELEASES_API`, or uses its own repository.
 
-### Linux & macOS (experimental source builds)
+### Linux & macOS
 
 > [!NOTE]
-> **Platform support:** Official prebuilt releases are **Windows-only**, and we aren't planning official releases for other operating systems right now. Mystify is still evolving and our focus is getting performance and features rock-solid on Windows first. I'm a high school student and don't have macOS hardware to test on, and maintaining official Linux packages across different NVIDIA/Vulkan driver setups adds extra overhead. That said, you're always welcome to clone the repo, build and tweak Mystify locally on Linux or macOS, and open issues or pull requests.
+> **Platform support:** Releases have builds for **Windows** and for **macOS on Apple silicon**. Linux and Macs with an Intel processor have none, but you can build Mystify for them yourself.
 
 <details>
 <summary><b>Linux build steps (Ubuntu/Debian, Fedora, Arch)</b></summary>
@@ -202,6 +203,13 @@ Install Xcode Command Line Tools (`xcode-select --install`) and Rust 1.90+, then
 git clone https://github.com/Angelydapeely56/Mystify.git
 cd Mystify
 cargo run --locked --release -p mystify
+```
+
+To make the disk image on a Mac with Apple silicon, which ends up in `dist/macos`:
+
+```bash
+MACOSX_DEPLOYMENT_TARGET=12.0 cargo build --locked --release -p mystify
+./scripts/package-macos.sh
 ```
 
 **Run the full test suite (all platforms):**

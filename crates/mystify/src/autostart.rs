@@ -179,8 +179,7 @@ mod imp {
     }
 
     pub fn apply(exe: &Path, mode: Mode) -> io::Result<()> {
-        // macOS runs a new download from a place that is gone after a restart.
-        if mode != Mode::Off && exe.components().any(|part| part.as_os_str() == "AppTranslocation") {
+        if mode != Mode::Off && crate::mac_place::temporary(exe) {
             return Err(io::Error::other("Mystify runs from a temporary place"));
         }
         write(&agent()?, exe, mode)
