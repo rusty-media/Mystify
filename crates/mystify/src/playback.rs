@@ -106,6 +106,10 @@ pub fn player_quality_line(stream_format: Option<u32>, format_label: &str) -> Op
 fn canvas_retry_delay(failures: u32) -> f64 {
     CANVAS_RETRY_DELAYS[(failures.saturating_sub(1) as usize).min(CANVAS_RETRY_DELAYS.len() - 1)]
 }
+/// Whether what plays can have a Canvas here. Nobody has tried the videos on Linux yet.
+pub fn canvas_possible(uri: &str) -> bool {
+    cfg!(any(windows, target_os = "macos")) && uri.starts_with("spotify:track:")
+}
 #[derive(Default)]
 pub struct Movie {
     pub uri: String,
@@ -1589,6 +1593,54 @@ mod tests {
         assert_eq!(displayed_progress_step(249, 1000, None, 250), 0.);
         assert_eq!(displayed_progress_step(250, 1000, None, 250), 0.25);
         assert_eq!(displayed_progress_step(123, 1000, Some(0.33), 1000), 0.33);
+    }
+    #[test]
+    fn only_tracks_have_a_canvas() {
+        assert_eq!(canvas_possible("spotify:track:3zOYmiNOuyDL0ClxJcEJ0T"), cfg!(any(windows, target_os = "macos")));
+        for uri in ["", "spotify:episode:7Cc2IgwpnRm2OS32OWIPqX", "spotify:local:a:b:c:1"] {
+            assert!(!canvas_possible(uri), "{uri}");
+        }
+    }
+    /// `MYSTIFY_CANVAS_CLIP` takes another clip, and `MYSTIFY_SETUP_SHOTS` a folder for pictures.
+    #[cfg(not(windows))]
+    #[test]
+    #[ignore = "needs a GPU"]
+    fn a_canvas_is_drawn_and_moves() {
+        use rust_glass::headless::Headless;
+        struct Demo(Movie);
+        impl App for Demo {
+            fn update(&mut self, ctx: &mut Context, _: &FrameInfo) {
+                let a = ctx.screen;
+                region(ctx, "canvas", a, |ui| self.0.draw(ui, a, true));
+            }
+        }
+        let mut host = Headless::new(VW, VH, 1.).unwrap();
+        host.ctx.input.focused = true;
+        let size = (VW * VH) as usize;
+        // One plain color first: this is red in full range BT.709, the colors of HD video.
+        let mut red = vec![54; size];
+        red.extend([99, 255].repeat(size / 4));
+        let mut app = Demo(Movie::default());
+        app.0.video_loaded(host.ctx.time, vec![Arc::new(red)]);
+        host.step(&mut app, 0.01, &[]);
+        let middle = |h: &Headless| { let p = h.pixels(); let at = ((VH / 2 * VW + VW / 2) * 4) as usize; [p[at], p[at + 1], p[at + 2]] };
+        let [r, g, b] = middle(&host);
+        assert!(r > 230 && g < 25 && b < 25, "red came out as {r} {g} {b}");
+
+        let clip = std::env::var_os("MYSTIFY_CANVAS_CLIP")
+            .map_or(include_bytes!("../tests/fixtures/canvas_tiny.mp4").to_vec(), |p| std::fs::read(p).unwrap());
+        app.0.clear(&mut host.ctx);
+        app.0.video_loaded(host.ctx.time, crate::native::decode_canvas(clip).unwrap());
+        host.step(&mut app, 0.01, &[]);
+        let first = host.pixels();
+        host.step(&mut app, 0.4, &[]);
+        let later = host.pixels();
+        assert!(first != later, "the video stands still");
+        if let Some(dir) = std::env::var_os("MYSTIFY_SETUP_SHOTS") {
+            for (name, pixels) in [("canvas-first.png", first), ("canvas-later.png", later)] {
+                image::RgbaImage::from_raw(VW, VH, pixels).unwrap().save(std::path::Path::new(&dir).join(name)).unwrap();
+            }
+        }
     }
     #[test]
     fn canvas_metadata_errors_are_retried_not_cached_missing() {
