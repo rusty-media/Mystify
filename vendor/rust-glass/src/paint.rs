@@ -171,7 +171,7 @@ pub(crate) struct Paint {
     pub reduce_transparency: bool,
     pub flat: Option<Color>,
     pub software: bool,
-    /// The surface takes premultiplied alpha, so the window can be see-through.
+    /// The surface takes alpha, so the window can be see-through.
     pub transparent: bool,
     pub light_glass: bool,
     pub increase_contrast: bool,

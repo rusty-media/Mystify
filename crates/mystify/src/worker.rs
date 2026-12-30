@@ -1193,7 +1193,9 @@ impl Jobs {
         let j = self.clone();
         tokio::spawn(async move {
             let pf = Pathfinder::new(j.api.clone());
-            let result = canvas::load_canvas(&pf, &u).await.map_err(|_| ());
+            let result = canvas::load_canvas(&pf, &u).await;
+            crate::crash::record("canvas", canvas_answer(&result));
+            let result = result.map_err(|_| ());
             j.send(Event::Canvas(u, token, result));
         })
     }
@@ -1206,7 +1208,14 @@ impl Jobs {
         let j = self.clone();
         tokio::spawn(async move {
             let frames = async {
-                let bytes = canvas::download_canvas(&j.api, &info).await.ok()?;
+                let bytes = match canvas::download_canvas(&j.api, &info).await {
+                    Ok(bytes) => bytes,
+                    Err(e) => {
+                        crate::crash::record("canvas", format!("download failed ({})", error_kind(&e)));
+                        return None;
+                    }
+                };
+                crate::crash::record("canvas", format!("downloaded {} KB", bytes.len() / 1024));
                 if bytes.len() > 24 * 1024 * 1024 {
                     return None;
                 }
@@ -1216,6 +1225,7 @@ impl Jobs {
             }
             .await
             .unwrap_or_default();
+            crate::crash::record("canvas", format!("decoded {} frames", frames.len()));
             j.send(Event::Movie(u, token, frames));
         })
     }
@@ -1530,6 +1540,41 @@ fn a_shortened_playlist_is_not_taken_for_all_of_it() {
     assert!(all.complete && all.uris.contains("spotify:track:a") && all.updated == 1_700_000_000_000);
     assert!(!playlist_contents(&list(200)).unwrap().complete);
     assert!(playlist_contents(&serde_json::json!({})).is_none());
+}
+
+/// What went wrong, for the log. The text of an answer stays out of it.
+fn error_kind(e: &SpotifyError) -> String {
+    match e {
+        SpotifyError::MissingToken => "no token".into(),
+        SpotifyError::Http(_) if e.is_network() => "no connection".into(),
+        SpotifyError::Http(_) => "http".into(),
+        SpotifyError::Status { status, .. } => format!("status {status}"),
+        SpotifyError::Json(_) => "unreadable answer".into(),
+        SpotifyError::Io(_) => "io".into(),
+        SpotifyError::UnknownQuery(_) => "unknown query".into(),
+    }
+}
+/// A song without a Canvas and a failed lookup look the same on screen, so the log tells them apart.
+fn canvas_answer(result: &Result<Option<canvas::CanvasInfo>, SpotifyError>) -> String {
+    match result {
+        Ok(Some(info)) => format!("found, {}", if info.kind.is_empty() { "no type" } else { &info.kind }),
+        Ok(None) => "this song has none".into(),
+        Err(e) => format!("lookup failed ({})", error_kind(e)),
+    }
+}
+
+#[cfg(test)]
+mod canvas_log_tests {
+    use super::*;
+
+    #[test]
+    fn the_log_tells_a_missing_canvas_from_a_failed_lookup() {
+        let info = canvas::CanvasInfo { kind: "VIDEO_LOOPING".into(), ..Default::default() };
+        assert_eq!(canvas_answer(&Ok(Some(info))), "found, VIDEO_LOOPING");
+        assert_eq!(canvas_answer(&Ok(None)), "this song has none");
+        let refused = SpotifyError::Status { status: 412, body: "private".into() };
+        assert_eq!(canvas_answer(&Err(refused)), "lookup failed (status 412)");
+    }
 }
 
 #[cfg(test)]

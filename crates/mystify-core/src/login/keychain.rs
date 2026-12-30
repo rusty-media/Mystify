@@ -5,6 +5,7 @@ use ring::rand::{SecureRandom, SystemRandom};
 use security_framework::passwords::{generic_password, set_generic_password, PasswordOptions};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::io;
+use std::sync::atomic::{AtomicBool, Ordering};
 use zeroize::Zeroizing;
 
 const SERVICE: &str = "com.stopify.Stopify";
@@ -125,6 +126,13 @@ fn store_keychain_key(service: &str, account: &str, key: &[u8; KEY_LEN]) -> io::
     })
 }
 
+/// Set once the Keychain refused the key, by its lock or by the listener's answer.
+static REFUSED: AtomicBool = AtomicBool::new(false);
+
+pub(super) fn ask_again() {
+    REFUSED.store(false, Ordering::Relaxed);
+}
+
 #[cfg(not(test))]
 fn load_key(create_if_missing: bool) -> io::Result<Zeroizing<[u8; KEY_LEN]>> {
     use std::sync::Mutex;
@@ -135,7 +143,11 @@ fn load_key(create_if_missing: bool) -> io::Result<Zeroizing<[u8; KEY_LEN]>> {
     if let Some(key) = cache.as_ref() {
         return Ok(Zeroizing::new(**key));
     }
-    if let Some(key) = read_keychain_key(SERVICE, ACCOUNT)? {
+    if REFUSED.load(Ordering::Relaxed) {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    let stored = read_keychain_key(SERVICE, ACCOUNT).inspect_err(|_| REFUSED.store(true, Ordering::Relaxed))?;
+    if let Some(key) = stored {
         let out = Zeroizing::new(*key);
         *cache = Some(key);
         return Ok(out);
@@ -147,7 +159,7 @@ fn load_key(create_if_missing: bool) -> io::Result<Zeroizing<[u8; KEY_LEN]>> {
         ));
     }
     let key = generate_key()?;
-    store_keychain_key(SERVICE, ACCOUNT, &key)?;
+    store_keychain_key(SERVICE, ACCOUNT, &key).inspect_err(|_| REFUSED.store(true, Ordering::Relaxed))?;
     let out = Zeroizing::new(*key);
     *cache = Some(key);
     Ok(out)
@@ -157,10 +169,14 @@ fn load_key(create_if_missing: bool) -> io::Result<Zeroizing<[u8; KEY_LEN]>> {
 thread_local! {
     static TEST_KEY: std::cell::RefCell<Option<Zeroizing<[u8; KEY_LEN]>>> =
         const { std::cell::RefCell::new(None) };
+    static TEST_REFUSED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 #[cfg(test)]
 fn load_key(create_if_missing: bool) -> io::Result<Zeroizing<[u8; KEY_LEN]>> {
+    if TEST_REFUSED.get() {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
     TEST_KEY.with(|slot| {
         let mut guard = slot.borrow_mut();
         if let Some(key) = guard.as_ref() {
@@ -182,7 +198,7 @@ fn load_key(create_if_missing: bool) -> io::Result<Zeroizing<[u8; KEY_LEN]>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::login::{read_session, rotate_session, write_private, StoredSession};
+    use crate::login::{open_session, read_session, rotate_session, save_or_keep, write_private, StoredSession};
     use std::{fs, path::Path};
 
     fn reset_test_key(key: Option<[u8; KEY_LEN]>) {
@@ -338,6 +354,49 @@ mod tests {
         reset_test_key(Some([3u8; KEY_LEN]));
         assert!(read_session(&path).is_none());
         assert_eq!(fs::read_to_string(&path).unwrap(), original);
+    }
+
+    #[test]
+    fn a_login_that_cannot_be_opened_is_not_a_missing_one() {
+        reset_test_key(Some([4u8; KEY_LEN]));
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("session.json");
+        assert!(open_session(&path).unwrap().is_none());
+        fs::write(&path, "{").unwrap();
+        assert!(open_session(&path).unwrap().is_none(), "damaged beyond any key");
+        write_private(&path, &example()).unwrap();
+        let original = fs::read(&path).unwrap();
+
+        TEST_REFUSED.set(true);
+        assert!(open_session(&path).is_err());
+        TEST_REFUSED.set(false);
+        assert!(open_session(&path).unwrap().is_some());
+        reset_test_key(None);
+        assert!(open_session(&path).is_err(), "the key is gone");
+        assert_eq!(fs::read(&path).unwrap(), original);
+    }
+
+    #[test]
+    fn a_refused_key_keeps_the_new_login_in_memory_and_the_old_file() {
+        reset_test_key(Some([5u8; KEY_LEN]));
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("session.json");
+        write_private(&path, &example()).unwrap();
+        let original = fs::read(&path).unwrap();
+        let new = StoredSession { refresh_token: "new-refresh".into(), ..example() };
+
+        let mut unsaved = None;
+        TEST_REFUSED.set(true);
+        assert!(!save_or_keep(&path, &new, &mut unsaved).unwrap());
+        assert_eq!(unsaved.as_ref().unwrap().refresh_token, "new-refresh");
+        assert_eq!(fs::read(&path).unwrap(), original);
+        TEST_REFUSED.set(false);
+        assert!(save_or_keep(&path, &new, &mut unsaved).unwrap());
+        assert!(unsaved.is_none());
+        assert_eq!(read_session(&path).unwrap().refresh_token, "new-refresh");
+        // A full or read-only disk is another matter, and is reported.
+        assert!(save_or_keep(&path.join("below/a-file.json"), &new, &mut unsaved).is_err());
+        assert!(unsaved.is_none());
     }
 
     #[test]

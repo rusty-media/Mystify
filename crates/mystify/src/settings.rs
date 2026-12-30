@@ -403,7 +403,7 @@ impl Desk {
                         ui.ctx.request_repaint();
                     }
                 }
-                #[cfg(windows)]
+                #[cfg(any(windows, target_os = "macos"))]
                 this.startup_setting(ui);
                 if !this.v.monitors.is_empty() {
                     let b = this.setting(ui, tr("Startup display"));
@@ -885,7 +885,7 @@ impl Desk {
                         },
                     )
                 }
-                if cfg!(windows) {
+                if hotkeys::OFFERED {
                     if this.setting_switch(ui, tr("Shortcuts in other windows"), this.extra.hotkeys) {
                         this.extra.hotkeys ^= true;
                         this.save()
@@ -894,6 +894,7 @@ impl Desk {
                         let taken = this.hotkeys.as_ref().map(|h| h.taken.join(", ")).filter(|keys| !keys.is_empty());
                         match taken {
                             Some(keys) => setting_hint(ui, &tf("Used by another program: {keys}", &[("keys", &keys)])),
+                            None if cfg!(target_os = "macos") => setting_hint(ui, tr("Control+Option+Shift with Space plays or pauses, with ← and → changes the track, with ↑ and ↓ the volume")),
                             None => setting_hint(ui, tr("Ctrl+Alt+Shift with Space plays or pauses, with ← and → changes the track, with ↑ and ↓ the volume")),
                         }
                     }
@@ -1179,13 +1180,13 @@ impl Desk {
         setting_hint(ui, tr("50%–300% · Ctrl + plus, minus or scroll to zoom. Ctrl + 0 resets to 100%. A small window limits how far it goes."));
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     fn startup_setting(&mut self, ui: &mut Ui) {
         use crate::autostart::Mode;
         let modes = [Mode::Off, Mode::Normal, Mode::Minimized];
         let labels = [tr("No"), tr("Yes"), tr("Minimized")];
-        let b = self.setting_with(ui, tr("Launch Mystify on Windows startup"), 158.);
-        // Refresh external changes without querying the registry every frame.
+        let b = self.setting_with(ui, tr(if cfg!(windows) { "Launch Mystify on Windows startup" } else { "Launch Mystify at login" }), 158.);
+        // Refresh external changes without asking the system every frame.
         let current = match self.startup {
             Some((at, mode)) if at.elapsed() < Duration::from_secs(1) => mode,
             _ => {
@@ -1195,7 +1196,7 @@ impl Desk {
             }
         };
         let mut selected = current as usize;
-        let picked = ui.in_rect("windows-startup", b, |ui| {
+        let picked = ui.in_rect("system-startup", b, |ui| {
             ComboBox::new(&mut selected, &labels)
                 .width(b.width())
                 .show(ui)
@@ -1205,7 +1206,7 @@ impl Desk {
             if next.apply().is_err() {
                 ui.ctx.toast(
                     Some(Icon::Warning),
-                    tr("Couldn’t change Windows startup settings."),
+                    tr(if cfg!(windows) { "Couldn’t change Windows startup settings." } else { "Couldn’t change the login item." }),
                 );
             }
             self.startup = None;

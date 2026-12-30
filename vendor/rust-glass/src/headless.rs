@@ -214,14 +214,14 @@ mod tests {
         let mut app = SeeThrough { dot: true };
         host.settle(&mut app, 1.0);
         let first = host.pixels();
-        if cfg!(target_os = "linux") {
+        if crate::gpu::SCENE_ALPHA {
             assert_eq!(alpha(&first, 550, 10), 0, "nothing covers this corner");
             assert_eq!(alpha(&first, 524, 180), 255, "the dot is opaque");
             assert!(alpha(&first, 60, 85) >= 254, "glass over the opaque part stays opaque");
             let a = alpha(&first, 160, 85);
             assert!(a > 20 && a < 235, "glass over the see-through part lets the desktop through: {a}");
         } else {
-            assert!(first.chunks_exact(4).all(|p| p[3] == 255), "only Linux lets the desktop through");
+            assert!(first.chunks_exact(4).all(|p| p[3] == 255), "here the desktop does not come through");
         }
 
         // Taking the dot away draws only its part again, and clears it to nothing.
@@ -230,7 +230,7 @@ mod tests {
         let redrawn = host.info.gpu.redrawn_px;
         assert!(host.last_frame_partial() && redrawn <= 64 * 64, "a small change drew {redrawn} pixels again");
         let partial = host.pixels();
-        if cfg!(target_os = "linux") {
+        if crate::gpu::SCENE_ALPHA {
             assert_eq!(alpha(&partial, 524, 180), 0, "where the dot was is see-through again");
         }
         let mut fresh = Headless::new(W, H, 1.0).unwrap();

@@ -276,6 +276,10 @@ struct Live {
     raster: Option<crate::raster::Raster>,
     /// Radius of the window corners in points, 0 for a surface without alpha.
     corner: f32,
+    /// Whether the desktop comes through the window now. It costs the system something, so it
+    /// is only turned on for as long as the clear color asks for it.
+    #[cfg(target_os = "macos")]
+    through: bool,
     /// Whether a new frame can replace the one that waits for the display.
     mailbox: bool,
     cursor: Cursor,
@@ -318,6 +322,15 @@ fn round_corners(window: &Window, caps: &wgpu::SurfaceCapabilities, config: &mut
     window.set_transparent(false);
     0.0
 }
+
+/// Whether the window can let the desktop through without rounded corners.
+fn see_through(caps: &wgpu::SurfaceCapabilities) -> bool {
+    cfg!(target_os = "macos") && caps.alpha_modes.contains(&SEE_THROUGH)
+}
+
+/// wgpu gives the see-through mode of Metal this name. All it does is that the layer is not
+/// opaque; macOS then takes the colors as premultiplied, which is how they are drawn.
+const SEE_THROUGH: wgpu::CompositeAlphaMode = wgpu::CompositeAlphaMode::PostMultiplied;
 
 /// Wayland has no way to hide a window.
 fn hides_by_closing(_el: &ActiveEventLoop) -> bool {
@@ -530,7 +543,11 @@ struct Host<A: App> {
 /// Returns an error when the window or the GPU cannot be set up.
 pub fn run(options: Options, app: impl App + 'static) -> Result<(), String> {
     let start = Instant::now();
-    let el = EventLoop::<HostEvent>::with_user_event().build().map_err(|e| e.to_string())?;
+    let mut builder = EventLoop::<HostEvent>::with_user_event();
+    // A program that starts hidden leaves the keyboard to the one in use.
+    #[cfg(target_os = "macos")]
+    winit::platform::macos::EventLoopBuilderExtMacOS::with_activate_ignoring_other_apps(&mut builder, options.visible);
+    let el = builder.build().map_err(|e| e.to_string())?;
     let proxy = el.create_proxy();
     let wake_proxy = proxy.clone();
     let ctx = Context::new_with_text(crate::text::TextEngine::new_deferred(move || {
@@ -688,7 +705,7 @@ impl<A: App> Host<A> {
         // within a single refresh. That is 8 ms at 120 Hz, and a miss halves the rate.
         config.desired_maximum_frame_latency = FRAME_QUEUE;
         let corner = round_corners(&window, &caps, &mut config, self.app.corner_radius());
-        self.ctx.paint.transparent = corner > 0.0;
+        self.ctx.paint.transparent = corner > 0.0 || see_through(&caps);
         if !cpu { surface.configure(&gpu.device, &config); }
         let renderer = (!cpu).then(|| Renderer::new(&gpu, format));
         let raster = cpu.then(crate::raster::Raster::default);
@@ -698,7 +715,7 @@ impl<A: App> Host<A> {
         let settled_monitor = monitor_key(&window);
         let settled_size = window.inner_size();
         let mailbox = caps.present_modes.contains(&wgpu::PresentMode::Mailbox);
-        Ok(Live { window, gpu, surface, config, renderer, raster, corner, mailbox, cursor: Cursor::Default, cursor_hidden: false, access, ime: None, settled_scale, settled_monitor, settled_size, pending_monitor: None, needs_clamp: false })
+        Ok(Live { window, gpu, surface, config, renderer, raster, corner, #[cfg(target_os = "macos")] through: false, mailbox, cursor: Cursor::Default, cursor_hidden: false, access, ime: None, settled_scale, settled_monitor, settled_size, pending_monitor: None, needs_clamp: false })
     }
 
     fn enter_idle(&mut self) {
@@ -771,7 +788,7 @@ impl<A: App> Host<A> {
                 let settled_monitor = monitor_key(&window);
                 let settled_size = window.inner_size();
                 let mailbox = surface.get_capabilities(&gpu.adapter).present_modes.contains(&wgpu::PresentMode::Mailbox);
-                self.live = Some(Live { window, gpu, surface, config, renderer, raster: None, corner, mailbox, cursor: Cursor::Default, cursor_hidden: false, access, ime: None, settled_scale, settled_monitor, settled_size, pending_monitor: None, needs_clamp: false });
+                self.live = Some(Live { window, gpu, surface, config, renderer, raster: None, corner, #[cfg(target_os = "macos")] through: false, mailbox, cursor: Cursor::Default, cursor_hidden: false, access, ime: None, settled_scale, settled_monitor, settled_size, pending_monitor: None, needs_clamp: false });
             }
             Err(e) => {
                 log::error!("the window stays hidden: {e}");
@@ -847,6 +864,18 @@ impl<A: App> Host<A> {
         }
         let time = (now - self.start).as_secs_f64();
         run_ui(&mut self.ctx, &mut self.app, &self.info, size, ppp, time, &events);
+        #[cfg(target_os = "macos")]
+        {
+            let through = self.ctx.transparent_window() && self.ctx.clear_color.a < 1.0;
+            if live.through != through {
+                live.through = through;
+                live.config.alpha_mode = if through { SEE_THROUGH } else { wgpu::CompositeAlphaMode::Opaque };
+                live.surface.configure(&live.gpu.device, &live.config);
+                live.window.set_transparent(through);
+                live.window.set_blur(through);
+                self.present = true;
+            }
+        }
         if self.ctx.accessibility() {
             let (ctx, title) = (&self.ctx, &self.options.title);
             live.access.update_if_active(|| ctx.access_update(title));

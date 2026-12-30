@@ -1,4 +1,4 @@
-//! A selected output and a Windows system default can refer to the same physical
+//! A selected output and the system default can refer to the same physical
 //! device. Use its CPAL ID for the sound settings and keep the selection separate.
 use super::*;
 use serde::{Deserialize, Serialize};
@@ -53,9 +53,9 @@ pub struct Monitor {
     // The player applies a volume command asynchronously. Until it acknowledges it,
     // a second quick switch must not store the previous device's snapshot.
     pending: Option<(f32, Instant)>,
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     probe: Option<Probe>,
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     initialized: bool,
 }
 
@@ -72,7 +72,7 @@ impl Monitor {
     }
 }
 
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
 #[derive(Debug, PartialEq, Eq)]
 enum DefaultSwitchPlan {
     Stay,
@@ -80,7 +80,7 @@ enum DefaultSwitchPlan {
     Disconnected(Option<String>),
 }
 
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
 fn plan_default_change(
     bound: Option<&str>,
     previous_default: Option<&str>,
@@ -108,114 +108,174 @@ fn plan_default_change(
     }
 }
 
-#[cfg(windows)]
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
+#[derive(Debug, PartialEq, Eq)]
 struct DefaultChange {
     previous: Option<String>,
     id: Option<String>,
     disconnected: bool,
 }
 
-#[cfg(windows)]
+/// What the last look at the system found. The outer `None` is before the first one.
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
+#[derive(Default)]
+struct Seen(Option<Option<String>>);
+
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
+impl Seen {
+    /// Whether the default moved away from a device that is still there. A system that takes the
+    /// default away from an unplugged device first looks like this for a moment.
+    fn moved(&self, current: Option<&str>, alive: impl Fn(&str) -> bool) -> bool {
+        matches!((&self.0, current), (Some(Some(old)), Some(new)) if old != new && alive(old))
+    }
+
+    /// Compares the default with the one of the last look, and says when `pinned`, a device in use
+    /// that is not the default, is gone.
+    fn look(
+        &mut self,
+        current: Option<String>,
+        pinned: Option<String>,
+        alive: impl Fn(&str) -> bool,
+    ) -> Option<DefaultChange> {
+        if self.0.as_ref() != Some(&current) {
+            let disconnected = match (&self.0, &current) {
+                (None, _) | (Some(None), Some(_)) => false,
+                (Some(_), None) => true,
+                (Some(Some(old)), Some(_)) => !alive(old),
+            };
+            let previous = self.0.replace(current.clone()).flatten();
+            return Some(DefaultChange { previous, id: current, disconnected });
+        }
+        let gone = pinned.filter(|id| Some(id) != current.as_ref() && !alive(id))?;
+        Some(DefaultChange { previous: Some(gone), id: current, disconnected: true })
+    }
+}
+
+#[cfg(any(windows, target_os = "macos"))]
 struct Probe {
     changes: mpsc::Receiver<DefaultChange>,
     // Dropping this sender interrupts the worker's timed wait on logout.
     _stop: mpsc::Sender<()>,
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 impl Probe {
     fn start(pinned_watch: Arc<std::sync::Mutex<Option<String>>>) -> Self {
-        use windows::core::PCWSTR;
-        use windows::Win32::{
-            Media::Audio::{eConsole, eRender, IMMDeviceEnumerator, MMDeviceEnumerator, DEVICE_STATE_ACTIVE},
-            System::Com::*,
-        };
-        unsafe fn endpoint_is_active(devices: &IMMDeviceEnumerator, raw_id: &str) -> bool {
-            let wide: Vec<u16> = raw_id.encode_utf16().chain(std::iter::once(0)).collect();
-            devices
-                .GetDevice(PCWSTR::from_raw(wide.as_ptr()))
-                .and_then(|dev| dev.GetState())
-                .is_ok_and(|state| state == DEVICE_STATE_ACTIVE)
-        }
         let (send, changes) = mpsc::channel();
         let (stop, exit) = mpsc::channel();
-        let _ = std::thread::Builder::new().name("audio-endpoint".into()).spawn(move || {
-            // SAFETY: This thread owns its COM apartment and enumerator. Each GetId
-            // string is copied and released on the same thread before the next poll.
-            unsafe {
-                if CoInitializeEx(None, COINIT_MULTITHREADED).is_err() {
-                    return;
-                }
-                let enumerator: windows::core::Result<IMMDeviceEnumerator> =
-                    CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_INPROC_SERVER);
-                if let Ok(devices) = enumerator {
-                    let mut prev_raw: Option<Option<String>> = None;
-                    let mut raw_by_cpal: HashMap<String, String> = HashMap::new();
-                    loop {
-                        let raw_id = devices.GetDefaultAudioEndpoint(eRender, eConsole).ok().and_then(|device| {
-                            let raw = device.GetId().ok()?;
-                            let name = raw.to_string();
-                            CoTaskMemFree(Some(raw.0.cast()));
-                            name.ok()
-                        });
-                        // Match the ID returned by Player::outputs, including its host.
-                        let current_id = raw_id.as_ref().map(|raw| {
-                            let cpal_id = cpal::DeviceId::new(cpal::HostId::Wasapi, raw.clone()).to_string();
-                            raw_by_cpal.insert(cpal_id.clone(), raw.clone());
-                            cpal_id
-                        });
-                        if prev_raw.as_ref() != Some(&raw_id) {
-                            let disconnected = match (&prev_raw, &raw_id) {
-                                (None, _) => false,
-                                (Some(_), None) => true,
-                                (Some(None), Some(_)) => false,
-                                (Some(Some(old_raw)), Some(_)) => !endpoint_is_active(&devices, old_raw),
-                            };
-                            let prev_id = prev_raw
-                                .as_ref()
-                                .and_then(|p| p.as_ref())
-                                .map(|raw| cpal::DeviceId::new(cpal::HostId::Wasapi, raw.clone()).to_string());
-                            prev_raw = Some(raw_id);
-                            if send.send(DefaultChange { previous: prev_id, id: current_id, disconnected }).is_err() {
-                                break;
-                            }
-                            tray::wake();
-                        } else if let Some(pinned_cpal) = pinned_watch.lock().ok().and_then(|g| g.clone()) {
-                            if Some(&pinned_cpal) != current_id.as_ref()
-                                && raw_by_cpal
-                                    .get(&pinned_cpal)
-                                    .is_some_and(|pinned_raw| !endpoint_is_active(&devices, pinned_raw))
-                            {
-                                if let Ok(mut g) = pinned_watch.lock() {
-                                    *g = None;
-                                }
-                                if send
-                                    .send(DefaultChange {
-                                        previous: Some(pinned_cpal),
-                                        id: current_id,
-                                        disconnected: true,
-                                    })
-                                    .is_err()
-                                {
-                                    break;
-                                }
-                                tray::wake();
-                            }
-                        }
-                        if !matches!(exit.recv_timeout(Duration::from_secs(1)), Err(mpsc::RecvTimeoutError::Timeout)) {
-                            break;
-                        }
-                    }
-                }
-                CoUninitialize();
-            }
-        });
+        let _ = std::thread::Builder::new()
+            .name("audio-endpoint".into())
+            .spawn(move || watch_outputs(&send, &exit, &pinned_watch));
         Self { changes, _stop: stop }
     }
 }
 
+/// Looks once a second until the other side is gone. IDs are those of `Player::outputs`.
+#[cfg(any(windows, target_os = "macos"))]
+fn poll_outputs(
+    send: &mpsc::Sender<DefaultChange>,
+    exit: &mpsc::Receiver<()>,
+    pinned_watch: &std::sync::Mutex<Option<String>>,
+    default: impl Fn() -> Option<String>,
+    alive: impl Fn(&str) -> bool,
+) {
+    let waited = |time| matches!(exit.recv_timeout(time), Err(mpsc::RecvTimeoutError::Timeout));
+    let mut seen = Seen::default();
+    loop {
+        let mut current = default();
+        // Playing on would send the music of unplugged headphones to the speakers.
+        if cfg!(target_os = "macos") && seen.moved(current.as_deref(), &alive) {
+            if !waited(Duration::from_millis(400)) {
+                return;
+            }
+            current = default();
+        }
+        let pinned = pinned_watch.lock().ok().and_then(|g| g.clone());
+        if let Some(change) = seen.look(current, pinned.clone(), &alive) {
+            if change.disconnected && change.previous == pinned {
+                if let Ok(mut g) = pinned_watch.lock() {
+                    // A device pinned since then is not the one that is gone.
+                    if *g == pinned {
+                        *g = None;
+                    }
+                }
+            }
+            if send.send(change).is_err() {
+                return;
+            }
+            tray::wake();
+        }
+        if !waited(Duration::from_secs(1)) {
+            return;
+        }
+    }
+}
+
+#[cfg(windows)]
+fn watch_outputs(
+    send: &mpsc::Sender<DefaultChange>,
+    exit: &mpsc::Receiver<()>,
+    pinned_watch: &std::sync::Mutex<Option<String>>,
+) {
+    use windows::core::PCWSTR;
+    use windows::Win32::{
+        Media::Audio::{eConsole, eRender, IMMDeviceEnumerator, MMDeviceEnumerator, DEVICE_STATE_ACTIVE},
+        System::Com::*,
+    };
+    // SAFETY: This thread owns its COM apartment and enumerator. Each GetId
+    // string is copied and released on the same thread before the next poll.
+    unsafe {
+        if CoInitializeEx(None, COINIT_MULTITHREADED).is_err() {
+            return;
+        }
+        let enumerator: windows::core::Result<IMMDeviceEnumerator> =
+            CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_INPROC_SERVER);
+        if let Ok(devices) = enumerator {
+            let default = || {
+                let device = devices.GetDefaultAudioEndpoint(eRender, eConsole).ok()?;
+                let raw = device.GetId().ok()?;
+                let name = raw.to_string();
+                CoTaskMemFree(Some(raw.0.cast()));
+                Some(cpal::DeviceId::new(cpal::HostId::Wasapi, name.ok()?).to_string())
+            };
+            let alive = |id: &str| {
+                let Ok(id) = id.parse::<cpal::DeviceId>() else { return true };
+                let wide: Vec<u16> = id.id().encode_utf16().chain(std::iter::once(0)).collect();
+                devices
+                    .GetDevice(PCWSTR::from_raw(wide.as_ptr()))
+                    .and_then(|dev| dev.GetState())
+                    .is_ok_and(|state| state == DEVICE_STATE_ACTIVE)
+            };
+            poll_outputs(send, exit, pinned_watch, default, alive);
+        }
+        CoUninitialize();
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn watch_outputs(
+    send: &mpsc::Sender<DefaultChange>,
+    exit: &mpsc::Receiver<()>,
+    pinned_watch: &std::sync::Mutex<Option<String>>,
+) {
+    poll_outputs(send, exit, pinned_watch, mac_default, mac_alive);
+}
+
+#[cfg(target_os = "macos")]
+fn mac_default() -> Option<String> {
+    use cpal::traits::{DeviceTrait, HostTrait};
+    Some(cpal::default_host().default_output_device()?.id().ok()?.to_string())
+}
+
+/// Core Audio only lists devices that are connected.
+#[cfg(target_os = "macos")]
+fn mac_alive(id: &str) -> bool {
+    use cpal::traits::HostTrait;
+    id.parse().map_or(true, |id| cpal::default_host().device_by_id(&id).is_some())
+}
+
 impl Desk {
-    /// Keep the live Windows stream on the resolved endpoint until the player
+    /// Keep the live stream on the resolved endpoint until the player
     /// explicitly handles a change. The saved user selection is still Default.
     pub fn output_for_player(&self) -> Option<String> {
         self.extra
@@ -284,7 +344,7 @@ impl Desk {
                 self.save();
             }
         }
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         if !cfg!(any(test, feature = "lab")) {
             let auto_switch = self.auto_switch_output();
             let monitor = &mut self.v.device_profiles;
@@ -395,6 +455,42 @@ mod tests {
         e.activate_output(device("headset"), None, 0.29);
         assert_eq!(e.activate_output(None, None, 0.67), Some(0.29));
         assert_eq!(e.activate_output(device("headset"), None, 0.2), Some(0.67));
+    }
+
+    #[test]
+    fn a_look_tells_a_change_from_an_unplugged_device() {
+        let all = |_: &str| true;
+        let without = |gone: &'static str| move |id: &str| id != gone;
+        let change = |previous: &str, id: &str, disconnected| {
+            let some = |s: &str| (!s.is_empty()).then(|| s.to_owned());
+            Some(DefaultChange { previous: some(previous), id: some(id), disconnected })
+        };
+        let mut seen = Seen::default();
+        assert!(!seen.moved(Some("speakers"), all));
+        assert_eq!(seen.look(device("speakers"), None, all), change("", "speakers", false));
+        assert_eq!(seen.look(device("speakers"), None, all), None);
+        // Plugged in, then pulled out again.
+        assert!(seen.moved(Some("headphones"), all));
+        assert_eq!(seen.look(device("headphones"), None, all), change("speakers", "headphones", false));
+        assert!(!seen.moved(Some("speakers"), without("headphones")));
+        assert_eq!(seen.look(device("speakers"), None, without("headphones")), change("headphones", "speakers", true));
+        // Nothing left, and back.
+        assert_eq!(seen.look(None, None, without("speakers")), change("speakers", "", true));
+        assert_eq!(seen.look(None, None, without("speakers")), None);
+        assert_eq!(seen.look(device("speakers"), None, all), change("", "speakers", false));
+        // A device in use that is not the default.
+        assert_eq!(seen.look(device("speakers"), device("usb"), all), None);
+        assert_eq!(seen.look(device("speakers"), device("usb"), without("usb")), change("usb", "speakers", true));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_default_output_is_one_of_the_list() {
+        assert!(!mac_alive("coreaudio:no such device"));
+        // A machine without sound has no default.
+        if let Some(id) = mac_default() {
+            assert!(mac_alive(&id), "{id}");
+        }
     }
 
     #[test]

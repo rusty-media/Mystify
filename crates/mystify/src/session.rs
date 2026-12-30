@@ -493,7 +493,7 @@ impl Desk {
 
     pub(crate) fn from_preloaded(p: PreloadedDesk) -> Self {
         let mut d = Self {
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "macos"))]
             startup: None,
             #[cfg(windows)]
             setup_child: None,
@@ -2136,12 +2136,11 @@ impl Desk {
         if uri != self.movie.uri {
             self.movie.clear(ctx);
             self.movie.uri = uri.to_owned();
-            if !cfg!(windows) || !uri.starts_with("spotify:track:") {
+            if !playback::canvas_possible(uri) {
                 self.movie.available = Some(false);
             }
         }
-        let can_canvas =
-            cfg!(windows) && uri.starts_with("spotify:track:") && !ctx.software_renderer();
+        let can_canvas = playback::canvas_possible(uri) && !ctx.software_renderer();
         let panel = (self.v.pane == Pane::Details || self.v.expanded)
             && !ctx.software_renderer()
             && !uri.is_empty();

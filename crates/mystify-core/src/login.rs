@@ -43,6 +43,14 @@ pub struct StoredSession {
     pub username: Option<String>,
 }
 
+impl StoredSession {
+    fn rotate(&mut self, refresh: &str, access: &str, expiry: u64) {
+        self.refresh_token = refresh.into();
+        self.access_token = access.into();
+        self.expires_at_ms = expiry;
+    }
+}
+
 impl Default for StoredSession {
     fn default() -> Self {
         Self {
@@ -73,20 +81,48 @@ pub fn session_path() -> PathBuf {
 }
 
 pub fn load_stored_session() -> Option<StoredSession> {
-    #[cfg(any(windows, target_os = "macos"))]
-    let _writer = SESSION_WRITER.lock().unwrap_or_else(|e| e.into_inner());
-    read_session(&session_path())
+    let unsaved = UNSAVED.lock().unwrap_or_else(|e| e.into_inner());
+    unsaved.clone().or_else(|| read_session(&session_path()))
+}
+
+/// Whether there is a saved login that cannot be opened now, because the system does not hand out
+/// the key to it. The file is still good.
+pub fn saved_login_locked() -> bool {
+    let unsaved = UNSAVED.lock().unwrap_or_else(|e| e.into_inner());
+    cfg!(target_os = "macos") && unsaved.is_none() && open_session(&session_path()).is_err()
+}
+
+/// Asks the system for its key again after it was refused. Until then nothing does, so that one
+/// refusal is not followed by the same question over and over. Waits for the listener's answer.
+pub fn ask_for_key_again() {
+    #[cfg(target_os = "macos")]
+    {
+        keychain::ask_again();
+        crate::proxy::reopen();
+    }
 }
 
 fn read_session(path: &Path) -> Option<StoredSession> {
-    let (session, legacy): (StoredSession, bool) = read_private(path).ok()?;
+    open_session(path).ok().flatten()
+}
+
+/// `None` when there is no login in the file, an error when there may be one that cannot be opened.
+fn open_session(path: &Path) -> Result<Option<StoredSession>, SpotifyError> {
+    // The error of `read_private` cannot tell: a lost encryption key is "not found" as well.
+    if matches!(path.try_exists(), Ok(false)) {
+        return Ok(None);
+    }
+    let (session, legacy): (StoredSession, bool) = match read_private(path) {
+        Err(SpotifyError::Json(_)) => return Ok(None),
+        read => read?,
+    };
     if session.refresh_token.is_empty() {
-        return None;
+        return Ok(None);
     }
     if legacy {
-        write_private(path, &session).ok()?;
+        write_private(path, &session)?;
     }
-    Some(session)
+    Ok(Some(session))
 }
 
 /// Reads a file of [`write_private`]. The flag is set when it is still plain text on a system
@@ -101,24 +137,61 @@ pub(crate) fn read_private<T: DeserializeOwned>(path: &Path) -> Result<(T, bool)
     Ok((serde_json::from_slice(&bytes)?, false))
 }
 
-static SESSION_WRITER: std::sync::Mutex<()> = std::sync::Mutex::new(());
+/// The login while the system refuses the key to save it. It ends with the program. Whoever reads
+/// or writes the file holds this lock.
+static UNSAVED: std::sync::Mutex<Option<StoredSession>> = std::sync::Mutex::new(None);
 
 pub fn save_stored_session(session: &StoredSession) -> Result<(), SpotifyError> {
-    let _writer = SESSION_WRITER.lock().unwrap_or_else(|e| e.into_inner());
+    let mut unsaved = UNSAVED.lock().unwrap_or_else(|e| e.into_inner());
+    if unsaved.is_some() {
+        *unsaved = Some(session.clone());
+        return Ok(());
+    }
     write_private(&session_path(), session)
+}
+
+/// Saves a new login. `false` when the system refuses the key to encrypt it: then the login lasts
+/// until the program ends, and a file from before stays.
+pub fn save_new_session(session: &StoredSession) -> Result<bool, SpotifyError> {
+    #[cfg(target_os = "macos")]
+    keychain::ask_again();
+    let mut unsaved = UNSAVED.lock().unwrap_or_else(|e| e.into_inner());
+    save_or_keep(&session_path(), session, &mut unsaved)
+}
+
+fn save_or_keep(path: &Path, session: &StoredSession, unsaved: &mut Option<StoredSession>) -> Result<bool, SpotifyError> {
+    match encrypt(session) {
+        Ok(data) => {
+            write_file(path, &data)?;
+            *unsaved = None;
+            Ok(true)
+        }
+        Err(_) if cfg!(target_os = "macos") => {
+            *unsaved = Some(session.clone());
+            Ok(false)
+        }
+        Err(e) => Err(e),
+    }
 }
 
 /// Writes a file only this user can read, encrypted where the system keeps a key for it.
 pub(crate) fn write_private(path: &Path, value: &impl Serialize) -> Result<(), SpotifyError> {
+    write_file(path, &encrypt(value)?)
+}
+
+fn encrypt(value: &impl Serialize) -> Result<Vec<u8>, SpotifyError> {
+    #[cfg(windows)]
+    return dpapi::encode(value);
+    #[cfg(target_os = "macos")]
+    return keychain::encode(value);
+    #[cfg(not(any(windows, target_os = "macos")))]
+    Ok(serde_json::to_vec_pretty(value)?)
+}
+
+fn write_file(path: &Path, data: &[u8]) -> Result<(), SpotifyError> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    #[cfg(windows)]
-    let data = dpapi::encode(value)?;
-    #[cfg(target_os = "macos")]
-    let data = keychain::encode(value)?;
-    #[cfg(not(any(windows, target_os = "macos")))]
-    let data = serde_json::to_vec_pretty(value)?;
     let tmp = path.with_extension("json.tmp");
     #[cfg(unix)]
     {
@@ -132,10 +205,10 @@ pub(crate) fn write_private(path: &Path, value: &impl Serialize) -> Result<(), S
             .mode(0o600)
             .open(&tmp)?;
         fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600))?;
-        file.write_all(&data)?;
+        file.write_all(data)?;
     }
     #[cfg(not(unix))]
-    fs::write(&tmp, &data)?;
+    fs::write(&tmp, data)?;
     fs::rename(&tmp, path)?;
     Ok(())
 }
@@ -176,7 +249,8 @@ pub async fn refresh_stored_session() -> Result<StoredRefreshInfo, SpotifyError>
 /// Removes the stored device-login session (logout). Does not touch the
 /// official desktop `dbrts` credentials.
 pub fn logout() -> Result<(), SpotifyError> {
-    let _writer = SESSION_WRITER.lock().unwrap_or_else(|e| e.into_inner());
+    let mut unsaved = UNSAVED.lock().unwrap_or_else(|e| e.into_inner());
+    *unsaved = None;
     let path = session_path();
     match fs::remove_file(&path) {
         Ok(()) => Ok(()),
@@ -192,6 +266,13 @@ pub(crate) fn persist_rotation(
     access: &str,
     expiry: u64,
 ) -> Result<(), SpotifyError> {
+    let mut unsaved = UNSAVED.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(current) = unsaved.as_mut() {
+        if current.refresh_token == previous {
+            current.rotate(refresh, access, expiry);
+        }
+        return Ok(());
+    }
     rotate_session(&session_path(), previous, refresh, access, expiry)
 }
 
@@ -202,13 +283,10 @@ fn rotate_session(
     access: &str,
     expiry: u64,
 ) -> Result<(), SpotifyError> {
-    let _writer = SESSION_WRITER.lock().unwrap_or_else(|e| e.into_inner());
     let Some(mut current) = read_session(path).filter(|s| s.refresh_token == previous) else {
         return Ok(());
     };
-    current.refresh_token = refresh.into();
-    current.access_token = access.into();
-    current.expires_at_ms = expiry;
+    current.rotate(refresh, access, expiry);
     write_private(path, &current)
 }
 

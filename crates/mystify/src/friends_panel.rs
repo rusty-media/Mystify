@@ -33,7 +33,7 @@ impl Desk {
         if self.v.offline {
             state(
                 ui,
-                Icon::User,
+                Icon::Friends,
                 tr("Offline"),
                 tr("Friend activity requires an internet connection."),
                 None,
@@ -63,7 +63,7 @@ impl Desk {
         }
 
         if self.friends_loading && self.friends.is_empty() {
-            state(ui, Icon::User, tr("Loading friend activity"), tr("Fetching what your friends are playing"), None);
+            state(ui, Icon::Friends, tr("Loading friend activity"), tr("Fetching what your friends are playing"), None);
             return;
         }
 
@@ -91,7 +91,7 @@ impl Desk {
         if self.friends.is_empty() {
             state(
                 ui,
-                Icon::User,
+                Icon::Friends,
                 tr("No friend activity yet"),
                 tr("Friends who share their listening activity appear here"),
                 None,

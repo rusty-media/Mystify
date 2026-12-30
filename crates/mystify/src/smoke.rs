@@ -15,7 +15,7 @@ fn login_screens() {
     let mut host = Headless::new(760, 540, 1.).unwrap();
     host.ctx.theme.dark = true;
     let mut app = Mystify {
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         start_minimized: false,
         window: None,
         auth: Auth::Start("Connect your Spotify account to get started."),
@@ -24,6 +24,8 @@ fn login_screens() {
         task: None,
         desk: None,
         ended: false,
+        locked: false,
+        unsaved: false,
         glow: Some(glow(&mut host.ctx)),
         login_since: None,
         proxy: None,
@@ -84,6 +86,11 @@ fn login_screens() {
             host.step(&mut app, 0.02, &[E::Focus(true)]);
             host.settle(&mut app, 0.6);
             save(&host, "checking");
+            app.auth = Auth::Locked;
+            host.settle(&mut app, 0.4);
+            save(&host, "locked");
+            app.auth = Auth::Checking;
+            host.settle(&mut app, 0.4);
             press(&mut host, &mut app, tr("Proxy settings"));
             save(&host, "auto");
             press(&mut host, &mut app, tr("Auto"));

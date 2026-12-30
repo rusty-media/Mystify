@@ -3,7 +3,7 @@
 //! pure-Rust H.264 decoder, then crops/scales each frame into loop texture size.
 use super::Arc;
 use rust_h264::decoder::OrderedDecoder;
-use rust_h264::nal::{parse_avcc, parse_avcc_config};
+use rust_h264::nal::{parse_avcc, parse_avcc_config, parse_sps_info};
 
 struct VideoTrack {
     timescale: u32,
@@ -298,7 +298,23 @@ fn sample_value(frame: &rust_h264::decoder::Frame, plane: &[u8], i: usize) -> u8
     }
 }
 
-fn scale(frame: &rust_h264::decoder::Frame, vw: usize, vh: usize) -> Option<Vec<u8>> {
+/// Turns the values of the video into the full range that the texture is drawn in. Most videos
+/// keep black at 16 and white at 235, and would look washed out as they are.
+struct Levels {
+    luma: [u8; 256],
+    chroma: [u8; 256],
+}
+
+impl Levels {
+    fn new(full_range: bool) -> Self {
+        let table = |zero: f32, from: f32, to: f32| {
+            std::array::from_fn(|i| if full_range { i as u8 } else { ((i as f32 - from) * 255. / to + zero).round() as u8 })
+        };
+        Self { luma: table(0., 16., 219.), chroma: table(128., 128., 224.) }
+    }
+}
+
+fn scale(frame: &rust_h264::decoder::Frame, levels: &Levels, vw: usize, vh: usize) -> Option<Vec<u8>> {
     let w = frame.width as usize;
     let h = frame.height as usize;
     let cw = frame.chroma_width() as usize;
@@ -335,12 +351,12 @@ fn scale(frame: &rust_h264::decoder::Frame, vw: usize, vh: usize) -> Option<Vec<
             if sx >= w {
                 return None;
             }
-            out[y * vw + x] = sample_value(frame, &frame.y, sy * w + sx);
+            out[y * vw + x] = levels.luma[sample_value(frame, &frame.y, sy * w + sx) as usize];
             if (x | y) & 1 == 0 {
                 let cx = (sx >> 1).min(cw - 1);
                 let uv = vw * vh + (y / 2) * vw + x;
-                out[uv] = sample_value(frame, &frame.u, cy * cw + cx);
-                out[uv + 1] = sample_value(frame, &frame.v, cy * cw + cx);
+                out[uv] = levels.chroma[sample_value(frame, &frame.u, cy * cw + cx) as usize];
+                out[uv + 1] = levels.chroma[sample_value(frame, &frame.v, cy * cw + cx) as usize];
             }
         }
     }
@@ -351,6 +367,7 @@ fn push_frame(
     frames: &mut Vec<Arc<Vec<u8>>>,
     index: usize,
     frame: &rust_h264::decoder::Frame,
+    levels: &Levels,
     vw: usize,
     vh: usize,
 ) -> Option<bool> {
@@ -360,7 +377,7 @@ fn push_frame(
     if index < frames.len() {
         return Some(false);
     }
-    let arc = Arc::new(scale(frame, vw, vh)?);
+    let arc = Arc::new(scale(frame, levels, vw, vh)?);
     while frames.len() < index {
         frames.push(frames.last().cloned().unwrap_or_else(|| arc.clone()));
     }
@@ -371,6 +388,7 @@ fn push_frame(
 pub fn decode(mp4: &[u8], vw: usize, vh: usize, fps: f64) -> Option<Vec<Arc<Vec<u8>>>> {
     let track = video_track(mp4)?;
     let config = parse_avcc_config(&track.avcc).ok()?;
+    let levels = Levels::new(config.sps_nals.first().and_then(|nal| parse_sps_info(nal).ok()).is_some_and(|sps| sps.full_range));
     let mut frames: Vec<Arc<Vec<u8>>> = Vec::new();
     if let Some(step) = track.frame_step {
         use rust_h264::threading::ThreadedDecoder;
@@ -388,7 +406,7 @@ pub fn decode(mp4: &[u8], vw: usize, vh: usize, fps: f64) -> Option<Vec<Arc<Vec<
             let data = mp4.get(sample.offset..sample.offset + sample.size)?;
             for nal in parse_avcc(data, config.length_size) {
                 for frame in decoder.decode_nal(&nal).ok()? {
-                    if push_frame(&mut frames, index(shown), &frame, vw, vh)? {
+                    if push_frame(&mut frames, index(shown), &frame, &levels, vw, vh)? {
                         return Some(frames);
                     }
                     shown += 1;
@@ -396,7 +414,7 @@ pub fn decode(mp4: &[u8], vw: usize, vh: usize, fps: f64) -> Option<Vec<Arc<Vec<
             }
         }
         for frame in decoder.flush() {
-            if push_frame(&mut frames, index(shown), &frame, vw, vh)? {
+            if push_frame(&mut frames, index(shown), &frame, &levels, vw, vh)? {
                 return Some(frames);
             }
             shown += 1;
@@ -418,6 +436,7 @@ pub fn decode(mp4: &[u8], vw: usize, vh: usize, fps: f64) -> Option<Vec<Arc<Vec<
             frames,
             (elapsed * fps).round().max(0.0) as usize,
             frame,
+            &levels,
             vw,
             vh,
         )
@@ -451,6 +470,15 @@ mod tests {
         assert!((12..=20).contains(&frames.len()), "{}", frames.len());
         assert_eq!(frames[0].len(), 288 * 512 * 3 / 2);
         assert!(frames.iter().any(|f| f != &frames[0]));
+    }
+
+    #[test]
+    fn black_and_white_reach_the_full_range() {
+        let video = Levels::new(false);
+        assert_eq!([0, 16, 235, 255].map(|i| video.luma[i]), [0, 0, 255, 255]);
+        assert_eq!([0, 16, 128, 240, 255].map(|i| video.chroma[i]), [0, 1, 128, 255, 255]);
+        let full = Levels::new(true);
+        assert!((0..256).all(|i| full.luma[i] as usize == i && full.chroma[i] as usize == i));
     }
 
     #[test]

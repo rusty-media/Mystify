@@ -68,8 +68,8 @@ pub fn hide_unused_nvidia_vulkan() {
 }
 
 /// The scene keeps its alpha where the window can let what is behind it show through, which
-/// Linux compositors do. Elsewhere it keeps ten bits of color and no alpha.
-const SCENE_ALPHA: bool = cfg!(target_os = "linux");
+/// Linux compositors and macOS do. Elsewhere it keeps ten bits of color and no alpha.
+pub(crate) const SCENE_ALPHA: bool = cfg!(any(target_os = "linux", target_os = "macos"));
 const SCENE_FORMAT: wgpu::TextureFormat =
     if SCENE_ALPHA { wgpu::TextureFormat::Rgba16Float } else { wgpu::TextureFormat::Rgb10a2Unorm };
 const MIPS: u32 = 6;

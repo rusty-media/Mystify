@@ -1,6 +1,6 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 mod artist_modal;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 mod autostart;
 mod casting;
 mod upnp_cast;
@@ -66,6 +66,7 @@ mod skin;
 #[cfg(test)]
 mod smoke;
 mod spotify;
+mod system_theme;
 mod themes;
 mod tray;
 mod page_cache;
@@ -98,6 +99,8 @@ use worker::{DownloadOutcome, Event, Jobs};
 enum Auth {
     Checking,
     Start(&'static str),
+    /// There is a saved login, but the system does not hand out the key to it.
+    Locked,
     Waiting {
         code: String,
         url: String,
@@ -111,7 +114,7 @@ enum Auth {
     Approved(login::StoredSession),
 }
 struct Mystify {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     start_minimized: bool,
     window: Option<Arc<Window>>,
     auth: Auth,
@@ -122,6 +125,10 @@ struct Mystify {
     desk: Option<Desk>,
     /// The saved login did not work, so it takes a real check to connect.
     ended: bool,
+    /// The saved login could not be opened, and no other one has replaced it.
+    locked: bool,
+    /// The login could not be saved, which the listener has yet to be told.
+    unsaved: bool,
     glow: Option<ImageId>,
     login_since: Option<f64>,
     /// The proxy form of the sign-in screen, while it is open.
@@ -153,11 +160,35 @@ fn display_scale(points: f32) -> f32 {
 fn signed_out() -> PathBuf {
     user_data::data_dir().join("signed-out")
 }
+/// The login on this device, or what to say when it cannot be opened.
+fn open_saved() -> Result<Option<AuthSession>, Auth> {
+    match AuthSession::saved() {
+        None if login::saved_login_locked() => Err(Auth::Locked),
+        session => Ok(session),
+    }
+}
 /// `saved` takes the login on this device for good until a request says otherwise.
 fn spawn_auth(device: bool, saved: bool) -> (mpsc::Receiver<Auth>, tokio::task::JoinHandle<()>) {
     let (tx, rx) = mpsc::channel();
     let task = tokio::spawn(async move {
-        if let Some(session) = (!device && saved).then(AuthSession::saved).flatten() {
+        let session = if !device && saved {
+            // The system may ask the listener for the key first.
+            let opened = tokio::task::spawn_blocking(|| {
+                login::ask_for_key_again();
+                open_saved()
+            });
+            match opened.await.unwrap_or(Ok(None)) {
+                Ok(session) => session,
+                Err(locked) => {
+                    let _ = tx.send(locked);
+                    tray::wake();
+                    return;
+                }
+            }
+        } else {
+            None
+        };
+        if let Some(session) = session {
             let _ = tx.send(Auth::Ready(session.clone()));
             tray::wake();
             if session.token().await.is_err_and(|e| mystify_core::auth::login_rejected(&e)) {
@@ -448,13 +479,19 @@ impl Mystify {
                 }
                 Auth::Ended => self.ended = true,
                 Auth::Approved(s) => {
-                    if login::save_stored_session(&s).is_ok() {
+                    if let Ok(saved) = login::save_new_session(&s) {
                         let _ = std::fs::remove_file(signed_out());
+                        self.locked = false;
+                        self.unsaved = !saved;
                         self.connect(false);
                     } else {
                         self.auth =
                             Auth::Start(tr("Can’t save the session. Check disk permissions."))
                     }
+                }
+                Auth::Locked => {
+                    self.locked = true;
+                    self.auth = Auth::Locked
                 }
                 e => self.auth = e,
             }
@@ -597,7 +634,21 @@ impl Mystify {
                             task.abort()
                         }
                         self.rx = mpsc::channel().1;
-                        self.auth = Auth::Start(tr("Sign in when you’re ready."));
+                        self.auth = if self.locked { Auth::Locked } else { Auth::Start(tr("Sign in when you’re ready.")) };
+                    }
+                }
+                Auth::Locked => {
+                    welcome_header(ui, tr("Welcome to Mystify"), tr("Couldn’t open your saved login."), t, false);
+                    let line = sub(a, 0., 178., w, 32.);
+                    center(ui, line, tr("The Keychain refused the key to it"), 18., Weight::Semibold, WHITE);
+                    let line = sub(a, 0., 213., w, 28.);
+                    center(ui, line, tr("Try again and allow access, or sign in again."), 14., Weight::Regular, MUTED);
+                    let (primary, secondary) = (sub(a, 202., 306., w - 202., 58.), sub(a, 0., 306., 190., 58.));
+                    if update_primary(ui, primary, tr("Try again"), false, 0., false) {
+                        self.locked = false;
+                        self.connect(false)
+                    } else if update_secondary(ui, secondary, tr("Sign in again")) {
+                        self.connect(true)
                     }
                 }
                 Auth::Start(msg) => {
@@ -791,13 +842,13 @@ impl App for Mystify {
             d.v.last_tray = None;
         }
         self.apply_startup_placement(&w, &monitors);
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         if self.start_minimized {
             chrome::show_minimized(&w);
         } else if self.stored_window.is_some_and(|b| b.maximized) {
             w.set_maximized(true);
         }
-        #[cfg(not(windows))]
+        #[cfg(not(any(windows, target_os = "macos")))]
         if self.stored_window.is_some_and(|b| b.maximized) {
             w.set_maximized(true);
         }
@@ -874,6 +925,9 @@ impl App for Mystify {
         self.poll_auth();
         if let Some(d) = self.desk.as_mut() {
             d.pump_hotkeys(ctx);
+            if std::mem::take(&mut self.unsaved) {
+                ctx.toast(Some(Icon::Warning), tr("The Keychain didn’t let Mystify save your login. You’ll need to sign in again next time."));
+            }
         }
         self.css
             .set_enabled(self.desk.as_ref().is_some_and(|d| d.extra.custom_css));
@@ -1055,16 +1109,16 @@ fn run_app() -> Result<(), String> {
         .any(|arg| arg.to_str() == Some("--replace-instance"));
     #[cfg(windows)]
     mystify_core::time_zone::set_platform_lookup(native::time_zone);
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     let startup = autostart::Mode::from_arg(
         std::env::args_os()
             .nth(1)
             .as_deref()
             .and_then(std::ffi::OsStr::to_str),
     );
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     let background = startup != autostart::Mode::Off;
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "macos")))]
     let background = false;
     let instance = match instance::acquire(handoff, background) {
         instance::Start::First(guard) => guard,
@@ -1113,14 +1167,21 @@ fn run_app() -> Result<(), String> {
         let task = tokio::spawn(async move {
             let built = tokio::task::spawn_blocking(move || {
                 let _guard = handle.enter();
-                AuthSession::saved().map(|session| {
+                Ok::<_, Auth>(open_saved()?.map(|session| {
                     let pre = session::PreloadedDesk::build(session.clone(), stored);
                     (session, Box::new(pre))
-                })
+                }))
             })
             .await
-            .ok()
-            .flatten();
+            .unwrap_or(Ok(None));
+            let built = match built {
+                Ok(built) => built,
+                Err(locked) => {
+                    let _ = tx.send(locked);
+                    tray::wake();
+                    return;
+                }
+            };
             if let Some((session, pre)) = built {
                 let _ = tx.send(Auth::Preloaded(pre));
                 tray::wake();
@@ -1156,7 +1217,7 @@ fn run_app() -> Result<(), String> {
         )
     };
     let app = Mystify {
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         start_minimized: startup == autostart::Mode::Minimized,
         window: None,
         auth,
@@ -1165,6 +1226,8 @@ fn run_app() -> Result<(), String> {
         task,
         desk: None,
         ended: false,
+        locked: false,
+        unsaved: false,
         glow: None,
         login_since: None,
         proxy: None,
@@ -1183,7 +1246,7 @@ fn run_app() -> Result<(), String> {
     };
     let result = run(
         Options {
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "macos"))]
             visible: !app.start_minimized,
             title: tr("Mystify").into(),
             app_id: "mystify".into(),
@@ -1222,6 +1285,9 @@ fn report_startup_error(error: &str) {
     }
     #[cfg(not(windows))]
     eprintln!("Mystify couldn’t start: {error}");
+    // An app opened from the Finder has no terminal to write to.
+    #[cfg(target_os = "macos")]
+    let _ = native::alert(tr("Mystify couldn’t start:"), error).status();
 }
 
 #[test]
@@ -1245,7 +1311,7 @@ fn main() {
 }
 
 struct Desk {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     startup: Option<(Instant, autostart::Mode)>,
     #[cfg(windows)]
     setup_child: Option<std::process::Child>,
