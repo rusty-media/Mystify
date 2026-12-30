@@ -31,11 +31,24 @@ android {
         versionCode = cargoVersionCode
     }
 
+    // The release key stays outside of this repository: see "Android" in README.md.
+    // An empty value counts as a missing one, since CI passes missing secrets that way.
+    fun setting(name: String) = providers.environmentVariable(name).orNull?.takeIf { it.isNotEmpty() }
+    val releaseKey = setting("MYSTIFY_ANDROID_KEYSTORE")?.let { store ->
+        signingConfigs.create("release") {
+            storeFile = file(store)
+            storePassword = setting("MYSTIFY_ANDROID_KEYSTORE_PASSWORD")
+            keyAlias = "mystify"
+            keyPassword = storePassword
+        }
+    }
+
     buildTypes {
         release {
+            // Without the key the APK comes out unsigned, and no phone installs it.
+            signingConfig = releaseKey
             // The JNI names in Rust are fixed strings, which shrinking would rename. The app is small.
             isMinifyEnabled = false
-            // Signed by whoever builds it: no release key lives in this repository.
         }
     }
 

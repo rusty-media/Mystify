@@ -223,6 +223,86 @@ cargo test --locked --manifest-path vendor/rust-glass/Cargo.toml
 
 </details>
 
+### Android
+
+> [!NOTE]
+> The Android version is still being built, and releases do not have it yet. The key below is for its releases.
+
+<details>
+<summary><b>Make the signing key</b></summary>
+
+A phone installs an update only if it is signed with the same key as the version before. **Whoever loses the key or its password can never update the app again**, so make it once and keep a copy.
+
+Where things are, after the same rules as other keys:
+
+| What | Name | Where |
+|---|---|---|
+| Key file | `mystify-release-keystore.jks` | Your home folder, never in this repository |
+| Name of the key in the file | `mystify` | |
+| Path to the file | `MYSTIFY_ANDROID_KEYSTORE` | `~/.zshenv` |
+| Password | `MYSTIFY_ANDROID_KEYSTORE_PASSWORD` | `~/.zshenv` and your password manager |
+
+The names start with `MYSTIFY_`, so another app built on the same computer never takes this key by mistake.
+
+**1. Make the key.** `keytool` comes with the JDK. It asks for a new password twice. Make a long one with letters and digits only in your password manager, and save it there first.
+
+```bash
+test ! -e ~/mystify-release-keystore.jks && keytool -genkeypair -keystore ~/mystify-release-keystore.jks -storetype PKCS12 -alias mystify -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=Mystify" && chmod 600 ~/mystify-release-keystore.jks
+```
+
+If macOS says `Unable to locate a Java Runtime`, the JDK from Homebrew is not in the path. Add it, here and in the new terminal of step 3, with the version you have in place of 23:
+
+```bash
+export PATH="$(brew --prefix openjdk@23)/bin:$PATH"
+```
+
+**2. Tell the build where it is.** Look first whether the names are there already. This has to say `0`:
+
+```bash
+grep -c MYSTIFY_ANDROID ~/.zshenv
+```
+
+Then add them. The password is not shown while you type it, and does not end up in the history of the shell:
+
+```bash
+read -rs "P?Password: " && printf "export MYSTIFY_ANDROID_KEYSTORE='%s'\nexport MYSTIFY_ANDROID_KEYSTORE_PASSWORD='%s'\n" "$HOME/mystify-release-keystore.jks" "$P" >> ~/.zshenv && chmod 600 ~/.zshenv; unset P
+```
+
+**3. Check it** in a new terminal. It prints the fingerprint of the key, not the password:
+
+```bash
+keytool -list -keystore "$MYSTIFY_ANDROID_KEYSTORE" -storepass:env MYSTIFY_ANDROID_KEYSTORE_PASSWORD -alias mystify
+```
+
+**4. Keep a copy** of `mystify-release-keystore.jks` somewhere other than this computer, such as an attachment in your password manager. Write the fingerprint next to it.
+
+**5. Give it to GitHub**, when releases are to have the Android version. Secrets can be replaced there but not read again, so they are no copy. Use the repository that makes the releases:
+
+```bash
+base64 -i "$MYSTIFY_ANDROID_KEYSTORE" | gh secret set MYSTIFY_ANDROID_KEYSTORE_BASE64 -R thanhngochoang/Mystify
+```
+
+```bash
+printf %s "$MYSTIFY_ANDROID_KEYSTORE_PASSWORD" | gh secret set MYSTIFY_ANDROID_KEYSTORE_PASSWORD -R thanhngochoang/Mystify
+```
+
+Never commit the file or the password, and never send them in a chat or an issue.
+
+</details>
+
+<details>
+<summary><b>Build the APK</b></summary>
+
+Requires the Android SDK with NDK 28.2.13676358, a JDK, `cargo install cargo-ndk`, and `rustup target add aarch64-linux-android`. Set `ANDROID_HOME` to the SDK, then:
+
+```bash
+cd android && ./gradlew assembleRelease
+```
+
+The APK is in `android/app/build/outputs/apk/release`. Without the two variables above it is called `app-release-unsigned.apk`, and phones refuse to install it.
+
+</details>
+
 ---
 
 ## Feedback, Disclaimer & License
