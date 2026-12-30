@@ -1,16 +1,9 @@
 # Makes the Windows installer and publishes it as a GitHub release.
-# A release only happens when someone starts this by hand on main. A pull request that touches the
-# installer builds the same files to try them, and publishes nothing.
+# It only runs when someone starts it by hand on main, with a version that is not out yet.
 name: Release
 
 on:
   workflow_dispatch:
-  pull_request:
-    paths:
-      - .github/workflows/release.yml
-      - scripts/package-windows.ps1
-      - crates/mystify/src/setup.rs
-      - crates/mystify/src/setup/**
 
 permissions:
   contents: read
@@ -35,7 +28,6 @@ jobs:
             exit 1
           fi
       - name: Is this version new, and is this main?
-        if: github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: v${{ steps.version.outputs.version }}
@@ -73,7 +65,6 @@ jobs:
           if-no-files-found: error
 
   publish:
-    if: github.event_name == 'workflow_dispatch'
     needs: [check, windows]
     runs-on: ubuntu-latest
     permissions:
