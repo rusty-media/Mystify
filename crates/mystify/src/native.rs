@@ -28,6 +28,16 @@ fn run_dialog(choose: &str) -> Option<String> {
     printed_path(out)
 }
 
+/// A window with a title, a text and a button. It needs nothing of the app itself.
+#[cfg(target_os = "macos")]
+pub fn alert(title: &str, text: &str) -> std::process::Command {
+    // Both are handed over as arguments, so nothing in them is read as a script.
+    const SCRIPT: &str = "on run argv\ndisplay alert (item 1 of argv) message (item 2 of argv) as critical\nend run";
+    let mut command = std::process::Command::new("/usr/bin/osascript");
+    command.args(["-e", SCRIPT, title, text]);
+    command
+}
+
 #[cfg(not(windows))]
 fn printed_path(out: std::process::Output) -> Option<String> {
     let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
@@ -393,6 +403,22 @@ fn scale(src: &[u8], w: usize, h: usize, pitch: usize, rows: usize) -> Vec<u8> {
         }
     }
     out
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn an_alert_takes_any_text_as_it_is() {
+    let text = "No \"GPU\"\n-e 'quit' & end run \\";
+    let command = alert("Mystify couldn’t start:", text);
+    let args: Vec<_> = command.get_args().map(|a| a.to_str().unwrap()).collect();
+    assert_eq!(args[2..], ["Mystify couldn’t start:", text]);
+    assert!(!args[1].contains("GPU"));
+    // The same way of handing it over, without a window.
+    let echo = std::process::Command::new("/usr/bin/osascript")
+        .args(["-e", "on run argv\nreturn item 2 of argv\nend run", args[2], args[3]])
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&echo.stdout).trim_end_matches('\n').replace('\r', "\n"), text);
 }
 
 #[test]

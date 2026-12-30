@@ -1223,6 +1223,9 @@ fn report_startup_error(error: &str) {
     }
     #[cfg(not(windows))]
     eprintln!("Mystify couldn’t start: {error}");
+    // An app opened from the Finder has no terminal to write to.
+    #[cfg(target_os = "macos")]
+    let _ = native::alert(tr("Mystify couldn’t start:"), error).status();
 }
 
 #[test]
