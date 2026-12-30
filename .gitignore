@@ -1,2 +1,11 @@
 /target/
 /dist/
+
+# Android
+/android/.gradle/
+/android/build/
+/android/app/build/
+/android/.kotlin/
+/android/local.properties
+*.jks
+*.keystore
