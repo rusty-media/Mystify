@@ -245,12 +245,7 @@ impl RegistryIndex {
                 score += 2;
             }
             if parsed.duration_raw > 0 && file.duration_ms > 0 {
-                let diff_ms = if parsed.extra_hash.is_some() || parsed.duration_raw > 86_400 {
-                    file.duration_ms.abs_diff(parsed.duration_raw)
-                } else {
-                    let file_secs = (file.duration_ms + 500) / 1000;
-                    file_secs.abs_diff(parsed.duration_raw).saturating_mul(1000)
-                };
+                let diff_ms = duration_diff_ms(uri, &parsed, file.duration_ms);
                 if diff_ms > 5_000 {
                     continue;
                 }
@@ -312,6 +307,25 @@ fn enc_spotify_component(s: &str) -> String {
     out
 }
 
+fn uri_meta_contains(uri: &str, needle: &str) -> bool {
+    uri.strip_prefix("spotify:local:")
+        .is_some_and(|rest| rest.split(':').take(3).any(|part| part.contains(needle)))
+}
+
+fn duration_diff_ms(uri: &str, parsed: &ParsedLocalUri, target_ms: u64) -> u64 {
+    let ms_diff = target_ms.abs_diff(parsed.duration_raw);
+    if parsed.extra_hash.is_some() || parsed.duration_raw > 86_400 || uri_meta_contains(uri, "%20") {
+        return ms_diff;
+    }
+    let target_secs = (target_ms + 500) / 1000;
+    let sec_diff = target_secs.abs_diff(parsed.duration_raw).saturating_mul(1000);
+    if !uri_meta_contains(uri, "+") && ms_diff == 0 {
+        0
+    } else {
+        sec_diff
+    }
+}
+
 pub fn parse_local_uri(uri: &str) -> Option<ParsedLocalUri> {
     let rest = uri.strip_prefix("spotify:local:")?;
     let mut parts = rest.split(':');
@@ -325,7 +339,10 @@ pub fn parse_local_uri(uri: &str) -> Option<ParsedLocalUri> {
         dur_str.parse::<u64>().ok()?
     };
     let extra_hash = parts.next().filter(|s| !s.is_empty()).map(str::to_string);
-    let duration_ms = if extra_hash.is_some() || duration_raw > 86_400 {
+    let duration_ms = if extra_hash.is_some()
+        || duration_raw > 86_400
+        || uri_meta_contains(uri, "%20")
+    {
         duration_raw
     } else {
         duration_raw.saturating_mul(1000)
@@ -415,10 +432,15 @@ pub fn same_track_uri(existing_uri: &str, candidate: &Track) -> bool {
             && !a.title.trim().is_empty()
             && norm_meta(&a.artist) == norm_meta(&b.artist)
         {
-            if a.duration_ms == 0 || b.duration_ms == 0 {
+            let target_ms = if candidate.duration_ms > 0 {
+                candidate.duration_ms
+            } else {
+                b.duration_ms
+            };
+            if a.duration_raw == 0 || target_ms == 0 {
                 return true;
             }
-            return a.duration_ms.abs_diff(b.duration_ms) <= 3_000;
+            return duration_diff_ms(existing_uri, &a, target_ms) <= 3_000;
         }
     }
     false
@@ -892,6 +914,96 @@ mod tests {
         assert!(same_track_uri("spotify:local:Daft+Punk:RAM:Instant+Crush:337", &track));
         assert!(same_track_uri("spotify:local:Daft+Punk:RAM:Instant+Crush:338", &track));
         assert!(!same_track_uri("spotify:local:Other:RAM:Instant+Crush:337", &track));
+    }
+
+    #[test]
+    fn short_local_uris_handle_ms_and_seconds_without_false_positives() {
+        for dur in [3_000, 30_000, 60_000, 86_400] {
+            let uri = make_uri("My Artist", "Alb", "Short Intro", dur);
+            let parsed = parse_local_uri(&uri).unwrap();
+            assert_eq!(parsed.duration_raw, dur);
+            assert_eq!(parsed.duration_ms, dur, "short Mystify URI {uri} must stay in ms");
+        }
+
+        assert_eq!(
+            parse_local_uri("spotify:local:My+Artist:Alb:Short+Intro:30").unwrap().duration_ms,
+            30_000
+        );
+        assert_eq!(
+            parse_local_uri("spotify:local:Artist:Alb:Intro:60").unwrap().duration_ms,
+            60_000
+        );
+
+        // Single-word Mystify ms URI <= 86_400 matches in RegistryIndex::lookup (bypassing by_uri)
+        // and in same_track_uri.
+        let single_word = LocalFile {
+            uri: make_uri("Artist", "Album", "Intro", 60_000),
+            path: PathBuf::from("C:/music/intro.mp3"),
+            title: "Intro".into(),
+            artist: "Artist".into(),
+            album: "Album".into(),
+            duration_ms: 60_000,
+            track_number: 1,
+            disc_number: 1,
+        };
+        let index = RegistryIndex::from_files(vec![single_word.clone()]);
+        assert_eq!(
+            index.lookup("spotify:local:Artist::Intro:60000").map(|f| f.path.as_path()),
+            Some(single_word.path.as_path())
+        );
+        assert_eq!(
+            index.lookup("spotify:local:Artist::Intro:60").map(|f| f.path.as_path()),
+            Some(single_word.path.as_path())
+        );
+        let spotify_short = Track {
+            uri: "spotify:local:Artist:Album:Intro:60".into(),
+            title: "Intro".into(),
+            artist_names: "Artist".into(),
+            duration_ms: 60_000,
+            ..Default::default()
+        };
+        assert!(same_track_uri(&single_word.uri, &spotify_short));
+
+        // Multi-word Mystify ms URI matches Spotify seconds URI with ±1s rounding.
+        let multi_word_ms = make_uri("My Artist", "Alb", "Short Intro", 30_000);
+        let multi_word_spotify = Track {
+            uri: "spotify:local:My+Artist:Alb:Short+Intro:31".into(),
+            title: "Short Intro".into(),
+            artist_names: "My Artist".into(),
+            duration_ms: 31_000,
+            ..Default::default()
+        };
+        assert!(same_track_uri(&multi_word_ms, &multi_word_spotify));
+
+        // Short clip must not falsely match a 180s Spotify track with the same artist/title.
+        let clip = LocalFile {
+            uri: make_uri("Artist", "Album", "Intro", 3_000),
+            path: PathBuf::from("C:/music/clip.mp3"),
+            title: "Intro".into(),
+            artist: "Artist".into(),
+            album: "Album".into(),
+            duration_ms: 3_000,
+            track_number: 1,
+            disc_number: 1,
+        };
+        let clip_index = RegistryIndex::from_files(vec![clip.clone()]);
+        assert!(clip_index.lookup("spotify:local:Artist:Album:Intro:180").is_none());
+        let clip_track = Track {
+            uri: "spotify:local:Artist:Album:Intro:3".into(),
+            title: "Intro".into(),
+            artist_names: "Artist".into(),
+            duration_ms: 3_000,
+            ..Default::default()
+        };
+        assert!(!same_track_uri("spotify:local:Artist:Album:Intro:180", &clip_track));
+
+        // Tracks > 86.4s continue to parse and match correctly.
+        let long_uri = make_uri("Daft Punk", "RAM", "Instant Crush", 337_400);
+        assert_eq!(parse_local_uri(&long_uri).unwrap().duration_ms, 337_400);
+        assert_eq!(
+            parse_local_uri("spotify:local:Daft+Punk:RAM:Instant+Crush:337").unwrap().duration_ms,
+            337_000
+        );
     }
 
     #[test]

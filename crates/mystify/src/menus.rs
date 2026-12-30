@@ -14,6 +14,19 @@ pub struct MenuExit {
     confirmed: bool,
 }
 
+#[derive(Clone, Debug)]
+pub struct ImportDraft {
+    pub path: std::path::PathBuf,
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    pub description: String,
+    pub duration_ms: u64,
+    pub is_explicit: bool,
+    pub cover_bytes: Option<Arc<Vec<u8>>>,
+    pub cover_art: ImageSet,
+}
+
 #[derive(Clone)]
 pub enum Menu {
     ShuffleStyle,
@@ -63,6 +76,11 @@ pub enum Menu {
         saving: bool,
         error: bool,
     },
+    /// Official-style modal for importing up to 10 local audio files to Spotify's cloud.
+    ImportModal {
+        items: Vec<ImportDraft>,
+        index: usize,
+    },
 }
 impl Menu {
     pub fn track(t: Track, src: Option<(String, String)>) -> Self {
@@ -86,7 +104,7 @@ impl Menu {
     }
     /// A box in the middle of the window, in place of a list of actions. Signing out has its own.
     fn is_dialog(&self) -> bool {
-        matches!(self, Edit { .. } | Delete(..) | RemoveDownload(..) | PlaylistAdd(..) | Clear | ProfileEdit { .. } | Message { .. })
+        matches!(self, Edit { .. } | Delete(..) | RemoveDownload(..) | PlaylistAdd(..) | Clear | ProfileEdit { .. } | ImportModal { .. } | Message { .. })
     }
     fn key(&self) -> String {
         match self {
@@ -114,6 +132,7 @@ impl Menu {
             Clear => "clear".into(),
             Profile { username, .. } => format!("profile:{username}"),
             ProfileEdit { username, .. } => format!("profile-edit:{username}"),
+            ImportModal { .. } => "import-modal".into(),
         }
     }
     pub fn same_target(&self, other: &Self) -> bool {
@@ -290,6 +309,8 @@ enum Do {
     Snooze(u64),
     FavoriteArtist(String, String),
     Queue(bool),
+    /// Look the local song up, then write what is found into the file.
+    FixLocal(Box<Track>),
     Edit(String),
     Pin(String, bool),
     Sleep(SleepChoice),
@@ -316,6 +337,9 @@ enum Do {
         pick: bool,
     },
     ExportCancel,
+    PickImportAudio,
+    ImportLocal(Track),
+    DeleteImported(String, String),
     SelectTracks(String),
     EditProfile(String),
     CopyProfile(String),
@@ -432,7 +456,9 @@ impl Desk {
     }
     fn menu_size(ctx: &mut Context, m: &Menu, entries: &[Entry]) -> Vec2 {
         let dialog = m.is_dialog();
-        let w = if matches!(m, ProfileEdit { .. }) {
+        let w = if matches!(m, ImportModal { .. }) {
+            580.
+        } else if matches!(m, ProfileEdit { .. }) {
             448.
         } else if matches!(m, Message { sections, buttons, .. } if !sections.is_empty() || !buttons.is_empty()) {
             520.
@@ -466,6 +492,7 @@ impl Desk {
             Edit { uri, folder, .. } if !uri.is_empty() && !*folder => 300.,
             Edit { .. } => 200.,
             ProfileEdit { .. } => 330.,
+            ImportModal { items, .. } => if items.is_empty() { 340. } else { 446. },
             Delete(..) | RemoveDownload(..) | PlaylistAdd(..) | Clear => 206.,
             TrackColumns => 252.,
             // About as much as the text needs. The rest scrolls.
@@ -627,6 +654,7 @@ impl Desk {
                     }
                     Delete(..) | RemoveDownload(..) | Clear => selected = self.confirm_dialog(ui, a, &m, &mut close),
                     ProfileEdit { .. } => self.profile_dialog(ui, &mut m, &mut close),
+                    ImportModal { .. } => self.import_dialog(ui, &mut m, &mut close),
                     TrackColumns => self.track_columns_menu(ui),
                     _ => rows = menu_rows(ui, entries),
                 }

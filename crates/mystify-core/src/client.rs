@@ -206,6 +206,28 @@ impl ApiClient {
         decode_bytes(resp).await
     }
 
+    /// Unauthenticated PUT with raw bytes and `Content-Type` (e.g. signed cloud upload URLs).
+    pub async fn put_public_bytes(
+        &self,
+        url: &str,
+        body: Vec<u8>,
+        content_type: &str,
+    ) -> Result<(), SpotifyError> {
+        let resp = self
+            .http
+            .request(Method::PUT, url)
+            .header(CONTENT_TYPE, content_type)
+            .body(body)
+            .send()
+            .await?;
+        let status = resp.status().as_u16();
+        if !(200..300).contains(&status) {
+            let body = resp.text().await.unwrap_or_default();
+            return Err(SpotifyError::Status { status, body });
+        }
+        Ok(())
+    }
+
     /// Unauthenticated GET enforcing a hard upper byte limit before buffering.
     pub async fn get_public_bytes_limited(
         &self,

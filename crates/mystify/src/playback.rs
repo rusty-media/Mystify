@@ -549,8 +549,9 @@ impl Desk {
     }
     /// Cover of the current track. The next one turns up from behind the old one.
     pub fn now_cover(&mut self, ui: &mut Ui, a: Rect) {
+        let round = a.width() <= 64. && self.extra.cover_shape == CoverShape::Circle;
         let Some(t) = self.audio.now_playing.clone() else {
-            return self.cover(ui, a, &ImageSet::default(), false, Icon::Heart);
+            return self.cover(ui, a, &ImageSet::default(), round, Icon::Heart);
         };
         if css::active().parts.get(css::Part::PlayerCover) == 1 && t.narration.is_none() {
             return self.record(ui, a, &t);
@@ -558,13 +559,13 @@ impl Desk {
         let x = self.track_change(ui);
         let old = self.v.bar_old.clone().filter(|_| x < 0.5);
         if x >= 1. {
-            return if t.narration.is_some() { dj::artwork(ui, a, &self.audio) } else { self.cover(ui, a, &t.art, false, Icon::Music) };
+            return if t.narration.is_some() { dj::artwork(ui, a, &self.audio) } else { self.cover(ui, a, &t.art, round, Icon::Music) };
         }
         let angle = std::f32::consts::PI * if old.is_some() { x } else { 1. - x };
         let side = if old.is_some() { -self.v.bar_sign } else { self.v.bar_sign };
         let mid = a.center() + vec2(side * a.width() * 0.10 * angle.sin(), 0.);
         let b = Rect::from_center_size(mid, vec2(a.width() * angle.cos().max(0.03), a.height() * (1. - 0.05 * angle.sin())));
-        self.cover_squashed(ui, b, &old.unwrap_or(t).art, false, Icon::Music, 1., angle.sin() * 0.4)
+        self.cover_squashed(ui, b, &old.unwrap_or(t).art, round, Icon::Music, 1., angle.sin() * 0.4)
     }
     /// The cover as the label of a record, which turns while the song plays.
     fn record(&mut self, ui: &mut Ui, a: Rect, t: &Track) {
@@ -851,7 +852,12 @@ impl Desk {
         if let Some(t) = self.audio.now_playing.clone().filter(library::can_drag_track) {
             self.maybe_start_song_drag(ui.ctx, r.id, || vec![t]);
         }
-        ui.painter().fill(art, 8., Color::black(0.5 * h));
+        let cover_corner = if self.extra.cover_shape == CoverShape::Circle {
+            Corner::Capsule
+        } else {
+            Corner::from(8.)
+        };
+        ui.painter().fill(art, cover_corner, Color::black(0.5 * h));
         ui.painter().icon(art.center(), 20., Icon::ArrowsOut, WHITE.fade(h));
         if r.clicked() && !self.v.expanded && ui.ctx.dragged::<library::DraggedSongs>().is_none() {
             self.expand_player()

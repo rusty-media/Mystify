@@ -259,7 +259,7 @@ impl Desk {
             });
         }
         if expand > 0.001 {
-            let color = self.cover_color(song.as_ref().map(|t| (&t.art, t.color)));
+            let color = self.v.dynamic_cover_color.unwrap_or_else(|| self.cover_color(song.as_ref().map(|t| (&t.art, t.color))));
             ctx.background().gradient(s, 0., color.lerp(css::active().bg_top.unwrap_or(Color::BLACK), 0.35).fade(expand), color.lerp(css::active().bg_top.unwrap_or(Color::BLACK), 0.82).fade(expand), vec2(0., 1.));
             let right = if pane_mode { side.left() } else { s.right() };
             self.stage(ctx, Rect { min: vec2(SIDE, strip + 16.), max: vec2(right - SIDE, s.bottom() - 16.) }, expand)
@@ -582,7 +582,7 @@ impl Desk {
         self.items(ui, Rect { min: vec2(a.left(), a.top() + 96. + shift), max: a.max }, true)
     }
     fn lyrics_page(&mut self, ctx: &mut Context, a: Rect, song: &Track, shown: f32) {
-        let color = self.cover_color(Some((&song.art, song.color)));
+        let color = self.v.dynamic_cover_color.unwrap_or_else(|| self.cover_color(Some((&song.art, song.color))));
         region(ctx, "lyrics-page", a, |ui| {
             ui.opacity = shown;
             ui.painter().fill(a, 8., color);

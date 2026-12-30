@@ -13,7 +13,7 @@
 [![Sponsor on GitHub](https://img.shields.io/badge/Sponsor-GitHub%20Sponsors-ea4aaa?style=flat-square&logo=githubsponsors&logoColor=white)](https://github.com/sponsors/Livasky)
 [![Support on Ko-fi](https://img.shields.io/badge/Ko--fi-Support%20Mystify-ff5e5b?style=flat-square&logo=ko-fi&logoColor=white)](https://ko-fi.com/livasky)
 
-[**Download for Windows**](https://github.com/Angelydapeely56/Mystify/releases/latest) · [**Overview**](#about-mystify) · [**Features**](#core-features) · [**What's new**](#whats-new-in-099) · [**Customize & Build**](#customize--build) · [**Build from source**](#build-from-source)
+[**Download for Windows**](https://github.com/Angelydapeely56/Mystify/releases/latest) · [**Overview**](#about-mystify) · [**Features**](#core-features) · [**What's new**](#whats-new-in-0910) · [**Customize & Build**](#customize--build) · [**Build from source**](#build-from-source)
 
 </div>
 
@@ -37,7 +37,7 @@ Everything you expect from a daily music player lives in one native window: your
 1. Download **`Mystify-*-Setup.exe`** (Windows installer) or **`Mystify-*-Portable.exe`** (standalone, no install required) from [GitHub Releases](https://github.com/Angelydapeely56/Mystify/releases/latest).
 2. *(Optional)* Windows builds are currently unsigned. You can verify your download against **`SHA256SUMS.txt`** on the release page:
    ```powershell
-   Get-FileHash -Algorithm SHA256 -LiteralPath '.\Mystify-0.9.9-Setup.exe'
+   Get-FileHash -Algorithm SHA256 -LiteralPath '.\Mystify-0.9.10-Setup.exe'
    ```
    On a **Mac with Apple silicon** (macOS 12 or newer), download **`Mystify-*-macos-arm64.dmg`** from [the releases of this repository](https://github.com/thanhngochoang/Mystify/releases/latest), open it and drag Mystify into Applications. The app is not notarized by Apple, so macOS blocks it the first time: open **System Settings → Privacy & Security** and choose **Open Anyway**. After an update, macOS may ask again whether Mystify may use the Keychain, where the key to your login is.
 3. Launch Mystify, sign in with your Spotify account, and pick **This computer** in **Devices** to play audio natively. *(Features like Lossless/FLAC audio require a compatible Spotify Premium plan.)*
@@ -100,7 +100,9 @@ Lyrics are fetched concurrently from Spotify, LyricsPlus, BiniLyrics, and an LRC
 </table>
 
 - **What's New feed:** Click the sparkles button in the header to see recent albums, singles, and EPs from artists you follow, filtered by `All`, `Albums`, or `Singles & EPs`.
+- **Discover Weekly customization:** Use Spotify's genre and mood pills above the tracklist to refresh your recommendations. Click the selected pill again, or choose **All**, to return to the weekly mix. Choices appear when Spotify offers them for your playlist.
 - **Quick discover & Friend Activity:** Sample new music quickly with **Quick discover** and follow what friends are listening to in the side panel.
+- **Discover Weekly dismissals:** Hover a song and click **X** to hide it from that playlist in Mystify. Hidden songs stay hidden for your account on this computer, including during playlist playback. Use **Restore hidden songs** above the list to bring them back. Hiding does not sync dislikes to Spotify.
 - **Private local listening history:** Press `Ctrl+H` to inspect your play history and listening stats (up to 100,000 plays). History stays strictly on your machine in `%LOCALAPPDATA%\mystify\listening\` and can be paused or cleared anytime under **Settings → General**.
 
 ---
@@ -118,12 +120,12 @@ Drag single songs or multi-selections onto sidebar playlists, **Liked Songs**, o
 
 ---
 
-## What's New in 0.9.9
+## What's New in 0.9.10
 
-- **Native Spotify Jam:** Host or join live Spotify Jams right from the **Devices** panel (or by pasting any `spotify.link` / `open.spotify.com/socialsession/...` URL into search), with invite links, live participant avatars, guest playback permissions, kick/leave controls, and Free vs Premium mode handling.
-- **Pitch & Key Shifter popup + cleaner DSP:** Open a floating 12-key piano popup directly from the playback bar, backed by an upgraded WSOLA phase-aligned cubic pitch shifter for cleaner audio quality.
-- **Dedicated Local Music view & performance fixes:** Browse local music by **Overview**, **Songs**, **Albums**, and **Artists** with circular artist cards, plus fixes for local file scrolling lag and duplicate tracks.
-- **Listening stats, offline sync & UI polish:** Weekly recaps and spotlight cards in **Listening stats**, offline playlist indicators and a **Downloaded** Library filter, full **Arabic** (`العربية`) translation, collaborative playlist "Added by" avatars, edge-to-edge Windows 11 `F11` fullscreen, and a quick Library Grid/List view button.
+- **Local files & metadata toolkit:** Import local tracks straight to Spotify Cloud Local Files, fix missing artwork, tags, and lyrics with atomic tag writes, and explore automatically generated local **For you** mixes.
+- **Discover Weekly & sorting:** Filter Discover Weekly by genre/mood pills, dismiss songs locally with one click, and click track column headers across playlists, albums, search, and Liked Songs to sort.
+- **Appearance, Visualizer & Mix editor:** Tune **Glass tint** alongside blur and opacity, switch playback bar **Cover shape** (`Circle` / `Rounded`), choose whether **Dynamic accent from cover art** applies to the **Whole app** or **Lyrics & full-screen** with smooth song-to-song fades, pick **Fluid** moving backgrounds and customizable **Visualizer** styles (`Ring`, `Bars`, `Wave`, `Mirror`) and palettes (`Cover`, `White`, `Rainbow`, `Sunset`), and use the full interactive Mix transition editor in both Liquid Glass and flat Mystify layouts.
+- **Stats charts, preinstalled Song Sections & bug fixes:** Added a **Daily activity** trend chart with daily average line, proportional **Time of day** circles, **By day of week** bars, and a **Top 5 / Top 10** toggle inside Listening stats, bundled a preinstalled **Song Sections** extension (A-B section bookmarking, looping, and Sections-only playlist playback), and fixed collaborative playlists in the `+` menu, full right-click menus in Recently Played, Discord Rich Presence track-start timestamps, multi-monitor maximized cut-off, and faster Bluetooth disconnect recovery.
 
 Read [RELEASE_NOTES.md](RELEASE_NOTES.md) for the full version history.
 

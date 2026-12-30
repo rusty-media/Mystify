@@ -9,6 +9,7 @@ use rust_glass::{accessibility::Node, headless::Headless, input::{Event as E, Mo
 
 mod casting;
 mod discover;
+mod discover_weekly;
 mod lyric_timing;
 mod downloads;
 mod found;
@@ -17,6 +18,7 @@ mod own_sections;
 mod gallery;
 mod own_themes;
 mod save_menu;
+mod hidden_tracks;
 
 const NORMAL: (u32, u32) = (1340, 844);
 const SMALL: (u32, u32) = (760, 540);
@@ -530,6 +532,68 @@ impl Walk {
                 })
             })
             .count()
+    }
+}
+
+/// Column clicks share the playlist dropdown, saved preference, and displayed row order.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs an isolated MYSTIFY_FIXTURE data directory and a GPU"]
+async fn track_headers_sort_in_both_skins() {
+    use rust_glass::accessibility::Role;
+    let base = PathBuf::from(std::env::var_os("MYSTIFY_FIXTURE").expect("a fixture directory"));
+    assert!(base.is_absolute() && user_data::data_dir().starts_with(&base));
+    for (skin, tag) in [(Skin::Glass, "glass"), (Skin::Spotify, "spotify")] {
+        let mut w = Walk::new(WIDE).await;
+        w.app.0.set_skin(&mut w.host.ctx, skin);
+        w.desk().extra.reduce = true;
+        w.desk().extra.track_columns = TrackColumns::default();
+        w.desk().extra.playlist_sort.clear();
+        let route = list("m_road");
+        w.go(route.clone()).await;
+        let mut playlist = match w.desk().pages[&route].as_ref() {
+            Page::List(l) => l.clone(),
+            _ => panic!("a fixture playlist"),
+        };
+        for (i, track) in playlist.tracks.iter_mut().enumerate() {
+            track.added_at = format!("2026-12-{:02}T08:00:00Z", 1 + i % 28);
+        }
+        w.desk().pages.insert(route.clone(), Arc::new(Page::List(playlist)));
+        let saved_path = w.out.join(format!("143-{tag}-interface.json"));
+        w.desk().v.test_interface = Some(saved_path.clone());
+        w.wait().await;
+        for (label, key, desc) in [
+            ("Title", PlaylistSort::Title, false),
+            ("Title", PlaylistSort::Title, true),
+            ("Album", PlaylistSort::Album, false),
+            ("Plays", PlaylistSort::Plays, true),
+            ("Date added", PlaylistSort::Added, true),
+            ("Time", PlaylistSort::Duration, true),
+        ] {
+            let header = format!("{}: {}", tr("Sort by"), tr(label));
+            w.click(&header);
+            w.wait().await;
+            let setting = PlaylistSortSetting { key, desc };
+            assert_eq!(w.desk().playlist_sort_for(route.uri(), false), setting, "{tag}: {label}");
+            let saved: Extras = serde_json::from_slice(&std::fs::read(&saved_path).unwrap()).unwrap();
+            assert_eq!(saved.playlist_sort.get(route.uri()), Some(&setting), "{tag}: saved {label}");
+            let direction = tr(if desc { "Descending" } else { "Ascending" });
+            assert_eq!(w.node(&header).unwrap().value.as_deref(), Some(direction), "{tag}: arrow for {label}");
+            assert!(w.host.ctx.access_nodes().iter().any(|n| {
+                n.role == Role::ComboBox && n.label == playlist_sort_label(key, false)
+            }), "{tag}: dropdown must follow {label}");
+            let page = w.desk().pages[&route].clone();
+            let tracks = page.playback().unwrap().2;
+            let expected: Vec<_> = playlist_sort_order(tracks, setting).iter().map(|&i| tracks[i].uri.as_str()).collect();
+            let shown: Vec<_> = w.desk().v.right_targets.iter().filter_map(|(_, menu)| match menu {
+                menus::Menu::Song(t, _) => Some(t.uri.clone()),
+                _ => None,
+            }).collect();
+            assert!(!shown.is_empty(), "{tag}: visible songs");
+            assert_eq!(shown, expected[..shown.len()], "{tag}: sorted rows for {label}");
+        }
+        w.at(Vec2::ZERO);
+        w.wait().await;
+        w.save(&format!("143-{tag}-track-headers"));
     }
 }
 

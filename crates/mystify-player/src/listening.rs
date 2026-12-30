@@ -950,7 +950,12 @@ impl Engine {
         self.reopening_output = true;
         self.state.position_ms = stream.position_ms();
         self.pending_seek = Some(self.state.position_ms);
-        stream.fade_out(Duration::from_millis(120));
+        if automatic {
+            // Disconnected device is already gone; skip fade-out wait for faster handoff.
+            drop(stream);
+        } else {
+            stream.fade_out(Duration::from_millis(120));
+        }
         if self.state.playing && !self.state.paused {
             self.pending = self.state.now_playing.clone();
             self.pending_auto = false;
