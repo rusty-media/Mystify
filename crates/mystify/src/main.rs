@@ -66,6 +66,8 @@ mod skin;
 #[cfg(test)]
 mod smoke;
 mod spotify;
+#[cfg(target_os = "macos")]
+mod mac_place;
 mod system_theme;
 mod themes;
 mod tray;
@@ -1143,6 +1145,8 @@ fn run_app() -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     let entered = rt.enter();
     tokio::task::spawn_blocking(user_data::remove_old_logs);
+    #[cfg(target_os = "macos")]
+    mac_place::ask_to_install();
     let stored_window = stored
         .as_ref()
         .and_then(|e| e.window_bounds)
