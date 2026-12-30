@@ -304,6 +304,10 @@ pub(crate) fn autoscroll_velocity(delta: f32) -> f32 {
                 ax.target = ax.target.clamp(0.0, max[a]) + if o.abs() < 0.4 { 0.0 } else { o * back };
                 ui.ctx.request_repaint();
             }
+            if ui.ctx.touch_scrolls(id, a) {
+                // Exactly where the finger is. A spring would trail behind it.
+                ax.offset.set(ax.target);
+            }
             if ax.offset.step_within(ax.target, Tuning::new(0.17, 1.0), dt, POINTS) {
                 s.last_move = ui.ctx.time;
                 ui.ctx.request_repaint();
@@ -676,11 +680,12 @@ mod tests {
         /// The first card of the shelf, and whether it looks pressed.
         card: Vec2,
         lit: bool,
+        taps: usize,
     }
 
     impl Page {
         fn new(tall: f32) -> Self {
-            let mut page = Self { ctx: Context::new(), time: 0.0, tall, card: Vec2::ZERO, lit: false };
+            let mut page = Self { ctx: Context::new(), time: 0.0, tall, card: Vec2::ZERO, lit: false, taps: 0 };
             for _ in 0..3 {
                 page.step(&[]);
             }
@@ -690,7 +695,7 @@ mod tests {
         fn step(&mut self, events: &[Event]) -> Vec2 {
             self.time += 1.0 / 120.0;
             let (mut card, mut lit) = (Vec2::ZERO, false);
-            let tall = self.tall;
+            let (tall, mut taps) = (self.tall, 0);
             self.ctx.begin_frame(vec2(400.0, 800.0), 3.0, self.time, events);
             region(&mut self.ctx, "page", rect(0.0, 0.0, 400.0, 800.0), |ui| {
                 ui.spacing = 0.0;
@@ -701,6 +706,7 @@ mod tests {
                         for i in 0..8 {
                             let r = ui.allocate_response(vec2(150.0, 200.0), Sense::Click);
                             if i == 0 {
+                                taps += r.clicked as usize;
                                 (card, lit) = (r.rect.min, ui.ctx.looks_pressed(&r))
                             }
                         }
@@ -710,6 +716,7 @@ mod tests {
             });
             self.ctx.end_frame();
             (self.card, self.lit) = (card, lit);
+            self.taps += taps;
             card
         }
         /// Moves the finger along `path` and returns the card in each frame.
@@ -765,6 +772,86 @@ mod tests {
             page.step(&[]);
         }
         assert_eq!(page.card.y, 0.0, "it comes back afterwards");
+    }
+
+    #[test]
+    fn a_page_keeps_up_with_the_finger() {
+        let mut page = Page::new(4000.0);
+        let path: Vec<_> = (0..40).map(|i| (75.0, 700.0 - i as f32 * 12.0)).collect();
+        for (i, p) in page.swipe(&path).iter().enumerate().skip(1) {
+            let finger = i as f32 * 12.0 - 8.0;
+            assert!((p.y + finger).abs() < 0.4, "frame {i}: the finger moved {finger}, the page {}", -p.y);
+        }
+    }
+
+    #[test]
+    fn a_page_goes_on_after_a_flick_but_not_after_a_rest() {
+        let path: Vec<_> = (0..20).map(|i| (75.0, 700.0 - i as f32 * 12.0)).collect();
+        let up = [Event::TouchEnd(1, vec2(75.0, 472.0))];
+        let mut page = Page::new(4000.0);
+        let before = *page.swipe(&path).last().unwrap();
+        page.step(&up);
+        let after = (0..60).map(|_| page.step(&[])).last().unwrap();
+        assert!(after.y < before.y - 50.0, "a flick: {before:?} {after:?}");
+        let mut page = Page::new(4000.0);
+        let before = *page.swipe(&path).last().unwrap();
+        for _ in 0..30 {
+            page.step(&[]);
+        }
+        page.step(&up);
+        let after = (0..60).map(|_| page.step(&[])).last().unwrap();
+        assert_eq!(after, before, "the finger rested");
+    }
+
+    #[test]
+    fn a_swipe_is_no_tap_when_frames_are_slow() {
+        let [down, on, up] = [
+            Event::TouchStart(1, vec2(75.0, 190.0)),
+            Event::TouchMove(1, vec2(75.0, 120.0)),
+            Event::TouchEnd(1, vec2(75.0, 60.0)),
+        ];
+        // However the events fall into frames.
+        for frames in [
+            vec![vec![down.clone(), on.clone(), up.clone()]],
+            vec![vec![down.clone(), on.clone()], vec![up.clone()]],
+            vec![vec![down], vec![on, up]],
+        ] {
+            let mut page = Page::new(2000.0);
+            for events in &frames {
+                page.step(events);
+            }
+            for _ in 0..30 {
+                page.step(&[]);
+            }
+            assert_eq!(page.taps, 0, "{frames:?}");
+            assert!(page.card.y < -50.0, "it scrolls all the same: {} {frames:?}", page.card.y);
+        }
+        // One swipe right after another.
+        for size in 1..9 {
+            let mut page = Page::new(2000.0);
+            let mut all = vec![];
+            for _ in 0..4 {
+                for (from, to) in [(190.0, 60.0), (60.0, 190.0)] {
+                    all.push(Event::TouchStart(1, vec2(75.0, from)));
+                    all.extend((1..4).map(|i| Event::TouchMove(1, vec2(75.0, from + (to - from) * i as f32 / 3.0))));
+                    all.push(Event::TouchEnd(1, vec2(75.0, to)));
+                }
+            }
+            for events in all.chunks(size) {
+                page.step(events);
+            }
+            for _ in 0..60 {
+                page.step(&[]);
+            }
+            assert_eq!(page.taps, 0, "{size} events per frame");
+        }
+        // From below the shelf onto it: neither the shelf nor its card is meant.
+        let mut page = Page::new(2000.0);
+        page.step(&[Event::TouchStart(1, vec2(75.0, 500.0)), Event::TouchMove(1, vec2(75.0, 100.0)), Event::TouchEnd(1, vec2(75.0, 100.0))]);
+        for _ in 0..30 {
+            page.step(&[]);
+        }
+        assert_eq!(page.taps, 0);
     }
 
     #[test]

@@ -366,6 +366,8 @@ pub struct Context {
     touch_scrolling: bool,
     touch_scroll_target: [Option<Id>; 2],
     touch_vel: Vec2,
+    /// When the finger last moved.
+    touch_moved_at: f64,
     touch_coast: Vec2,
     touch_long_pressed: bool,
 }
@@ -479,6 +481,7 @@ impl Context {
             touch_scrolling: false,
             touch_scroll_target: [None; 2],
             touch_vel: Vec2::ZERO,
+            touch_moved_at: 0.0,
             touch_coast: Vec2::ZERO,
             touch_long_pressed: false,
         }
@@ -683,6 +686,7 @@ impl Context {
                     );
                     if step != Vec2::ZERO {
                         self.input.scroll += step;
+                        self.touch_moved_at = time;
                         if self.dt > 0.0005 {
                             let inst = vec2(
                                 (step.x / self.dt).clamp(-6000.0, 6000.0),
@@ -726,7 +730,8 @@ impl Context {
                 self.hovered = None;
                 self.input.released = false;
                 self.input.down = false;
-                if self.touch_scrolling && self.touch_vel.length() > 60.0 {
+                // A finger that rested before it left does not throw the page.
+                if self.touch_scrolling && self.touch_vel.length() > 60.0 && time - self.touch_moved_at < 0.06 {
                     self.touch_coast = self.touch_vel;
                     self.repaint = true;
                 } else {

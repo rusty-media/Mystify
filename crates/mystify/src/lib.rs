@@ -861,6 +861,10 @@ impl App for Mystify {
         self.desk.as_ref().and_then(|d| {
             if d.extra.eco {
                 Some(Duration::from_micros(33333))
+            } else if on_phone() {
+                // The display sets the pace. A timer of 60 per second beside one of 120 would
+                // show frames unevenly, and the settings for phones have no other limit.
+                None
             } else {
                 d.extra.frame_limit().interval()
             }

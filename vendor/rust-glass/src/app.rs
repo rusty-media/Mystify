@@ -1091,6 +1091,8 @@ impl<A: App> Host<A> {
         let last = FrameTimes { ui_ms, encode_ms, gpu_ms: self.info.gpu.gpu_ms_last, interval_ms: interval };
         self.info.last = last;
         self.info.peak = self.peaks.add(time, last);
+        #[cfg(target_os = "android")]
+        self.android.motion.add(last, self.ctx.wants_repaint());
         if let Some(t) = &mut self.trace {
             let g = &self.info.gpu;
             let gpu = g.gpu_ms_last.map_or("-".into(), |ms| format!("{ms:.2}"));

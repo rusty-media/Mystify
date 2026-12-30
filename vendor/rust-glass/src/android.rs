@@ -26,18 +26,54 @@ pub(crate) fn remember(app: &AndroidApp) {
     let _ = APP.set(app.clone());
 }
 
+/// Says in the log how evenly the frames came, once after every longer movement. A system trace
+/// does not see into the frames, and nobody sees them stutter in a report.
+#[derive(Default)]
+pub(crate) struct Motion {
+    frames: Vec<crate::app::FrameTimes>,
+}
+
+impl Motion {
+    pub fn add(&mut self, frame: crate::app::FrameTimes, goes_on: bool) {
+        if frame.interval_ms > 0.0 {
+            self.frames.push(frame);
+        }
+        if (goes_on && self.frames.len() < 1200) || self.frames.is_empty() {
+            return;
+        }
+        let frames = std::mem::take(&mut self.frames);
+        if frames.len() < 60 {
+            return;
+        }
+        let of = |f: fn(&crate::app::FrameTimes) -> f32| {
+            let mut all: Vec<f32> = frames.iter().map(f).collect();
+            all.sort_by(f32::total_cmp);
+            format!("{:.1}/{:.1}", all[all.len() / 2], all[all.len() * 95 / 100])
+        };
+        log::info!(
+            "{} frames, median/95% ms: apart {}, interface {}, sending {}, gpu {}",
+            frames.len(),
+            of(|f| f.interval_ms),
+            of(|f| f.ui_ms),
+            of(|f| f.encode_ms),
+            of(|f| f.gpu_ms.unwrap_or(0.0)),
+        );
+    }
+}
+
 /// The state of the window host that belongs to Android.
 pub(crate) struct Bridge {
     app: AndroidApp,
     sync: FieldSync,
     /// What the screen reader was shown last.
     pub seen: Vec<crate::reader::Seen>,
+    pub motion: Motion,
 }
 
 impl Bridge {
     pub fn new(app: AndroidApp) -> Self {
         remember(&app);
-        Bridge { app, sync: FieldSync::default(), seen: Vec::new() }
+        Bridge { app, sync: FieldSync::default(), seen: Vec::new(), motion: Motion::default() }
     }
 
     /// Whether the keyboard has to be asked again soon, because it is taking over a state.

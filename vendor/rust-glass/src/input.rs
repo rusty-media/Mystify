@@ -195,6 +195,8 @@ pub struct Input {
     deferred_left: bool,
     /// Active primary touch finger id.
     touch_id: Option<u64>,
+    /// Steps of a touch that wait for the next frame, see [`Self::one_step`].
+    waiting: Vec<Event>,
     touch_started_at: f64,
     /// A primary touch finger is currently down.
     pub(crate) touch_active: bool,
@@ -243,7 +245,12 @@ impl Input {
             self.middle_released = true;
             self.middle_down = false;
         }
-        for e in events {
+        let waiting = std::mem::take(&mut self.waiting);
+        let mut moved = false;
+        for e in waiting.iter().chain(events) {
+            if self.one_step(e, &mut moved) {
+                continue;
+            }
             match e {
                 Event::PointerMoved(p) => {
                     self.deferred_left = false;
@@ -371,6 +378,7 @@ impl Input {
                 Event::Focus(f) => {
                     self.focused = *f;
                     if !*f {
+                        self.waiting.clear();
                         self.touch_id = None;
                         self.touch_active = false;
                         self.deferred_left = false;
@@ -392,9 +400,48 @@ impl Input {
         }
     }
 
+    /// A finger goes down, moves and leaves in frames of their own. Where it went down says what
+    /// is meant, and the way it moved whether it was a swipe. After a slow frame all of that
+    /// arrives at once, and the swipe would be a tap on whatever it ended on.
+    /// Returns whether `e` is dealt with, because it waits for the next frame.
+    fn one_step(&mut self, e: &Event, moved: &mut bool) -> bool {
+        let (Event::TouchStart(id, _) | Event::TouchMove(id, _) | Event::TouchEnd(id, _) | Event::TouchCancel(id)) = e else {
+            return false;
+        };
+        if !self.waiting.is_empty() {
+            self.waiting.push(e.clone());
+            return true;
+        }
+        // The next touch, in the frame in which the one before it left.
+        if self.touch_ended && matches!(e, Event::TouchStart(..)) {
+            self.waiting.push(e.clone());
+            return true;
+        }
+        if self.touch_id != Some(*id) {
+            return false;
+        }
+        match e {
+            Event::TouchMove(..) if self.pressed => {}
+            Event::TouchEnd(..) if self.pressed || *moved => {}
+            Event::TouchEnd(_, p) if self.pointer.is_some_and(|old| old != *p) => {
+                // It moved on the way up.
+                let d = *p - self.pointer.unwrap_or(*p);
+                self.delta += d;
+                self.touch_delta += d;
+                self.pointer = Some(*p);
+            }
+            _ => {
+                *moved |= matches!(e, Event::TouchMove(..));
+                return false;
+            }
+        }
+        self.waiting.push(e.clone());
+        true
+    }
+
     /// Another frame is needed to deliver everything.
     pub(crate) fn pending(&self) -> bool {
-        self.deferred_up || self.deferred_middle_up || self.deferred_left
+        !self.waiting.is_empty() || self.deferred_up || self.deferred_middle_up || self.deferred_left
     }
 
     /// How long the active primary touch has been held down, in seconds.
