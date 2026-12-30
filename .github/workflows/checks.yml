@@ -1,4 +1,4 @@
-# Builds and tests on Windows, Linux and macOS when someone starts it by hand. It publishes nothing.
+# Builds and tests on Windows, Linux, macOS and for Android when someone starts it by hand. It publishes nothing.
 name: Checks
 
 on:
@@ -71,4 +71,46 @@ jobs:
         with:
           name: mystify-macos
           path: dist/macos/
+          if-no-files-found: error
+
+  android:
+    name: Android
+    runs-on: ubuntu-24.04
+    env:
+      # The one in android/app/build.gradle.kts.
+      NDK_VERSION: 28.2.13676358
+    steps:
+      - uses: actions/checkout@v4
+      # rquickjs has no ready-made bindings for Android and makes them with libclang.
+      - name: Linux libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libclang-dev
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+          cache: gradle
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          env-vars: CARGO CC CFLAGS CXX CMAKE RUST NDK_VERSION
+      - name: NDK
+        run: |
+          if [ ! -d "$ANDROID_HOME/ndk/$NDK_VERSION" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK_VERSION" > /dev/null || true
+          fi
+          test -d "$ANDROID_HOME/ndk/$NDK_VERSION"
+      - name: cargo-ndk
+        run: command -v cargo-ndk || cargo install cargo-ndk --version 4.1.2 --locked
+      - name: Build, test and lint
+        working-directory: android
+        run: ./gradlew assembleDebug testDebugUnitTest lintDebug -Pmystify.abi=arm64-v8a --console=plain
+      # Signed with a key made for this run, so it does not install over another build.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mystify-android-debug
+          path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
