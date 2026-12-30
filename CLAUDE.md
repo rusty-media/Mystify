@@ -14,8 +14,8 @@ is not a reason. When they ask:
    `# Mystify <version>`. Under `## What’s new` goes a list; the first three points of the file also
    show up in the app after an update, so keep those short. Then, under `## Downloads`, the
    downloads: `Mystify-<version>-Setup.exe` is the installer, `Mystify-<version>-Portable.exe` runs
-   without installing.
+   without installing, `Mystify-<version>-macos-arm64.dmg` is for Macs with Apple silicon.
 3. Get that into `main`.
-4. Run the `Release` workflow on `main`. It tests, builds the Windows installer, and publishes the
+4. Run the `Release` workflow on `main`. It tests, builds for Windows and macOS, and publishes the
    release with its tag, checksums and list of changes.
 5. Look at the finished release, then give the owner its link.

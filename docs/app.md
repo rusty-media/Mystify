@@ -81,6 +81,10 @@ cargo test --locked -p mystify gallery
 cargo test --locked -p mystify i18n
 ```
 
+### The macOS app
+
+`scripts/package-macos.sh` puts `target/release/Mystify` into an app and a disk image in `dist/macos`. Set `MYSTIFY_SIGN_IDENTITY` to sign with a certificate; otherwise the signature is ad hoc. The updater opens the same image, so its name has to match `asset_name` in `updater.rs`.
+
 ## Common contributor workflows
 
 ### Adding a persistent setting
