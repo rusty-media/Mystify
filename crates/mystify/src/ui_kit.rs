@@ -663,8 +663,9 @@ fn button_response(ui: &mut Ui, key: impl Hash, a: Rect, describe: impl FnOnce(&
     r
 }
 pub fn press(ui: &mut Ui, r: &Response) -> f32 {
+    let down = ui.ctx.looks_pressed(r);
     ui.ctx
-        .animate_bool(r.id.with("down"), r.held, Tuning::PRESS)
+        .animate_bool(r.id.with("down"), down, Tuning::PRESS)
 }
 /// Corners of buttons that say something. Round ends unless the theme sets them.
 fn button_corner() -> Corner {

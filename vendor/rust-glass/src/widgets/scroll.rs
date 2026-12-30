@@ -10,7 +10,7 @@ use crate::geometry::{Rect, Vec2, vec2};
 use crate::material::Corner;
 use crate::paint::Feather;
 use crate::ui::Ui;
-use crate::widgets::press::rubber_band;
+use crate::widgets::press::{rubber_band, unrubber_band};
 
 /// Scrolling with smooth wheel steps, elastic ends and overlay scroll bars.
 /// Vertical by default; [`Self::horizontal`] lays the content out in a row
@@ -279,14 +279,25 @@ pub(crate) fn autoscroll_velocity(delta: f32) -> f32 {
                 *ax = Axis::default();
                 continue;
             }
-            if wheel[a] != 0.0 {
-                ax.target -= wheel[a];
+            // Like everywhere on a phone, a page that fits stays where it is.
+            let by = if max[a] <= 1.0 && ui.ctx.touch_scrolls(id, a) { 0.0 } else { wheel[a] };
+            let finger = ui.ctx.touch_holds(id, a);
+            if finger {
+                // From how far it gives back to how far the finger pulled.
+                let end = ax.target.clamp(0.0, max[a]);
+                ax.target = end + unrubber_band(ax.target - end, limit);
+            }
+            if by != 0.0 {
+                ax.target -= by;
                 s.last_move = ui.ctx.time;
-                ui.ctx.add_scroll_energy(wheel[a] * 0.004);
+                ui.ctx.add_scroll_energy(by * 0.004);
             }
             // Past the ends the target is pulled back, so it gives and returns.
             let over = ax.target - ax.target.clamp(0.0, max[a]);
-            if over != 0.0 {
+            if finger {
+                // It gives, and stays there for as long as the finger does.
+                ax.target = ax.target.clamp(0.0, max[a]) + if over == 0.0 { 0.0 } else { rubber_band(over, limit) }
+            } else if over != 0.0 {
                 ax.target = ax.target.clamp(0.0, max[a]) + rubber_band(over, limit);
                 let back = (-dt * 11.0).exp();
                 let o = ax.target - ax.target.clamp(0.0, max[a]);
@@ -520,6 +531,7 @@ mod tests {
     use super::*;
     use crate::context::Context;
     use crate::geometry::rect;
+    use crate::input::Event;
     use crate::widgets::panel::region;
 
     #[test]
@@ -654,5 +666,134 @@ mod tests {
         assert!(dragged > after, "expected hold-drag scroll to continue");
         draw(&mut ctx, 0.28, &[Event::MiddleUp]);
         assert!(!ctx.autoscrolling(), "releasing after drag exits autoscroll");
+    }
+
+    /// A page with a shelf that scrolls sideways, under a finger.
+    struct Page {
+        ctx: Context,
+        time: f64,
+        tall: f32,
+        /// The first card of the shelf, and whether it looks pressed.
+        card: Vec2,
+        lit: bool,
+    }
+
+    impl Page {
+        fn new(tall: f32) -> Self {
+            let mut page = Self { ctx: Context::new(), time: 0.0, tall, card: Vec2::ZERO, lit: false };
+            for _ in 0..3 {
+                page.step(&[]);
+            }
+            page
+        }
+        /// A frame at 120 Hz. Returns where the card is.
+        fn step(&mut self, events: &[Event]) -> Vec2 {
+            self.time += 1.0 / 120.0;
+            let (mut card, mut lit) = (Vec2::ZERO, false);
+            let tall = self.tall;
+            self.ctx.begin_frame(vec2(400.0, 800.0), 3.0, self.time, events);
+            region(&mut self.ctx, "page", rect(0.0, 0.0, 400.0, 800.0), |ui| {
+                ui.spacing = 0.0;
+                ScrollArea::new().height(800.0).show(ui, |ui| {
+                    ui.spacing = 0.0;
+                    ScrollArea::horizontal().id("shelf").height(200.0).show(ui, |ui| {
+                        ui.spacing = 0.0;
+                        for i in 0..8 {
+                            let r = ui.allocate_response(vec2(150.0, 200.0), Sense::Click);
+                            if i == 0 {
+                                (card, lit) = (r.rect.min, ui.ctx.looks_pressed(&r))
+                            }
+                        }
+                    });
+                    ui.allocate(vec2(400.0, tall));
+                });
+            });
+            self.ctx.end_frame();
+            (self.card, self.lit) = (card, lit);
+            card
+        }
+        /// Moves the finger along `path` and returns the card in each frame.
+        fn swipe(&mut self, path: &[(f32, f32)]) -> Vec<Vec2> {
+            let at = |p: (f32, f32)| vec2(p.0, p.1);
+            let mut seen = vec![self.step(&[Event::TouchStart(1, at(path[0]))])];
+            for p in &path[1..] {
+                seen.push(self.step(&[Event::TouchMove(1, at(*p))]));
+            }
+            seen
+        }
+    }
+
+    /// A slow swipe upwards by a finger that is not quite steady.
+    fn unsteady(steps: i32) -> Vec<(f32, f32)> {
+        (0..steps).map(|i| (75.0 + (i as f32 * 0.9).sin() * 1.5 + i as f32 * 0.2, 150.0 - i as f32)).collect()
+    }
+
+    #[test]
+    fn a_shelf_stands_still_while_the_page_is_swiped() {
+        let mut page = Page::new(2000.0);
+        let seen = page.swipe(&unsteady(40));
+        assert!(seen.iter().all(|p| p.x == 0.0), "{seen:?}");
+        assert!(seen[39].y < -20.0, "{seen:?}");
+        // And the page while the shelf is.
+        let mut page = Page::new(2000.0);
+        let sideways: Vec<_> = unsteady(40).iter().map(|p| (p.1, p.0)).collect();
+        let seen = page.swipe(&sideways);
+        assert!(seen.iter().all(|p| p.y == 0.0), "{seen:?}");
+        assert!(seen[39].x < -20.0, "{seen:?}");
+    }
+
+    #[test]
+    fn scrolling_starts_without_a_jump() {
+        let mut page = Page::new(2000.0);
+        let seen = page.swipe(&unsteady(40));
+        // It takes 8 points to tell a swipe from a press. The page does not catch up on them.
+        for (i, p) in seen.iter().enumerate() {
+            let finger = (i as f32 - 8.0).max(0.0);
+            assert!(p.y >= -finger - 0.4, "frame {i}: the finger moved {finger}, the page {}", -p.y);
+        }
+    }
+
+    #[test]
+    fn a_page_pulled_past_its_end_stays_with_the_finger() {
+        let mut page = Page::new(2000.0);
+        let path: Vec<_> = (0..120).map(|i| (75.0, 50.0 + (i as f32).min(60.0))).collect();
+        let seen = page.swipe(&path);
+        assert!(seen.windows(2).all(|w| w[1].y >= w[0].y), "it went back under the finger: {seen:?}");
+        assert!(seen[119].y > 10.0, "{seen:?}");
+        page.step(&[Event::TouchEnd(1, vec2(75.0, 110.0))]);
+        for _ in 0..120 {
+            page.step(&[]);
+        }
+        assert_eq!(page.card.y, 0.0, "it comes back afterwards");
+    }
+
+    #[test]
+    fn a_page_that_fits_does_not_move() {
+        let mut page = Page::new(100.0);
+        let mut seen = page.swipe(&unsteady(40));
+        seen.push(page.step(&[Event::TouchEnd(1, vec2(75.0, 110.0))]));
+        seen.extend((0..30).map(|_| page.step(&[])));
+        assert!(seen.iter().all(|p| *p == Vec2::ZERO), "{seen:?}");
+    }
+
+    #[test]
+    fn a_block_lights_up_for_a_press_but_not_for_a_swipe() {
+        let mut page = Page::new(2000.0);
+        page.step(&[Event::TouchStart(1, vec2(75.0, 150.0))]);
+        assert!(!page.lit, "it may still become a swipe");
+        for _ in 0..20 {
+            page.step(&[]);
+        }
+        assert!(page.lit, "a finger that rests on it");
+        // A quick tap shows for a moment after it.
+        let mut page = Page::new(2000.0);
+        page.step(&[Event::TouchStart(1, vec2(75.0, 150.0))]);
+        page.step(&[]);
+        page.step(&[Event::TouchEnd(1, vec2(75.0, 150.0))]);
+        assert!(page.lit);
+        for _ in 0..20 {
+            page.step(&[]);
+        }
+        assert!(!page.lit);
     }
 }

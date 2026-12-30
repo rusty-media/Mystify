@@ -643,7 +643,7 @@ impl Context {
             self.touch_drag_widget = best_sense == Some(Sense::Drag);
             self.touch_scroll_target = self.scroll_target;
         }
-        let touch_axes = [self.touch_scroll_target[0].is_some(), self.touch_scroll_target[1].is_some()];
+        let mut touch_axes = [self.touch_scroll_target[0].is_some(), self.touch_scroll_target[1].is_some()];
         if self.input.touch_active && !self.touch_drag_widget && !self.touch_long_pressed {
             const TOUCH_SLOP: f32 = 8.0;
             const LONG_PRESS_SECS: f64 = 0.50;
@@ -653,13 +653,22 @@ impl Context {
                     || (touch_axes[1] && travel.y.abs() >= TOUCH_SLOP);
                 if !self.touch_scrolling && can_scroll {
                     self.touch_scrolling = true;
+                    // A shelf in a page: only the one that the finger goes along with moves, or
+                    // the other would shake with every unsteady swipe.
+                    if touch_axes == [true; 2] && self.touch_scroll_target[0] != self.touch_scroll_target[1] {
+                        let other = (travel.x.abs() > travel.y.abs()) as usize;
+                        self.touch_scroll_target[other] = None;
+                        touch_axes[other] = false;
+                    }
                     self.active = None;
                     self.drag = None;
                     self.hovered = None;
                     self.scroll_target = self.touch_scroll_target;
+                    // Without the way it took to tell a swipe from a press, which would be a jump.
+                    let past = |t: f32| t.signum() * (t.abs() - TOUCH_SLOP).max(0.0);
                     let init = vec2(
-                        if touch_axes[0] { travel.x } else { 0.0 },
-                        if touch_axes[1] { travel.y } else { 0.0 },
+                        if touch_axes[0] { past(travel.x) } else { 0.0 },
+                        if touch_axes[1] { past(travel.y) } else { 0.0 },
                     );
                     self.input.scroll += init;
                     self.repaint = true;
@@ -1252,6 +1261,42 @@ impl Context {
     /// Makes `id` the target of the current press or drag.
     pub fn grab(&mut self, id: Id) {
         self.active = Some(id);
+    }
+    /// Whether to draw the widget behind `r` as pressed. It is [`Response::held`], but on something
+    /// that scrolls a finger has to rest for a moment first, or everything would flash that a
+    /// swipe starts on. A quick tap shows for as long afterwards.
+    pub fn looks_pressed(&mut self, r: &Response) -> bool {
+        const REST: f64 = 0.1;
+        #[derive(Clone)]
+        struct Tapped(f64);
+        let key = r.id.with("tapped");
+        let held_for = self.input.touch_held_for(self.time);
+        let left = if r.held {
+            match held_for {
+                Some(held) if self.touch_scroll_target != [None; 2] => REST - held,
+                _ => return true,
+            }
+        } else if r.clicked && self.input.touch_ended {
+            self.set(key, Tapped(self.time));
+            REST
+        } else {
+            match self.try_get::<Tapped>(key) {
+                Some(at) => REST - (self.time - at.0),
+                None => return false,
+            }
+        };
+        if left > 0.0 {
+            self.request_repaint_after(std::time::Duration::from_secs_f64(left))
+        }
+        (left > 0.0) != r.held
+    }
+    /// Whether a finger scrolls `id` on this axis, or did and the page still coasts.
+    pub(crate) fn touch_scrolls(&self, id: Id, axis: usize) -> bool {
+        self.touch_scroll_target[axis] == Some(id) && (self.touch_scrolling || self.touch_coast != Vec2::ZERO)
+    }
+    /// Whether that finger is still down.
+    pub(crate) fn touch_holds(&self, id: Id, axis: usize) -> bool {
+        self.touch_scroll_target[axis] == Some(id) && self.touch_scrolling
     }
     /// Drops the widget that owns the current press without releasing the
     /// pointer, so a surrounding drag can take over.
