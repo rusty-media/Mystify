@@ -5,6 +5,11 @@ edition.workspace = true
 license.workspace = true
 build = "build.rs"
 
+# Not `mystify`: next to the program `Mystify`, that differs in nothing but a capital letter, which
+# Windows and macOS do not tell apart in file names.
+[lib]
+name = "mystify_app"
+
 [[bin]]
 name = "Mystify"
 path = "src/main.rs"
@@ -51,6 +56,11 @@ libc = "0.2"
 objc2-foundation = { version = "0.3", features = ["NSArray", "NSData", "NSDictionary", "NSGeometry", "NSObject", "NSString", "NSUserDefaults", "NSValue"] }
 objc2-media-player = { version = "0.3", features = ["MPMediaItem", "MPNowPlayingInfoCenter", "MPRemoteCommand", "MPRemoteCommandCenter", "MPRemoteCommandEvent", "block2", "objc2-app-kit", "objc2-core-foundation"] }
 objc2-app-kit = { version = "0.3", default-features = false, features = ["NSStatusBar", "NSStatusItem", "NSStatusBarButton", "NSButton", "NSControl", "NSImage", "NSResponder", "NSView", "NSMenu", "NSMenuItem", "NSToolbar", "NSWindow", "objc2-core-foundation"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+libc = "0.2"
+# It comes with ready bindings for the desktop systems only, so Android needs libclang to build.
+rquickjs = { version = "0.15", default-features = false, features = ["std", "bindgen"] }
 
 [target.'cfg(not(windows))'.dependencies]
 rust_h264 = "0.6.1"

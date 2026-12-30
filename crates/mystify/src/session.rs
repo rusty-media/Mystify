@@ -749,7 +749,7 @@ impl Desk {
 
     /// Saves only the current playback position on a background thread so periodic ticks never
     /// stall the UI thread or rewrite `interface.json` unnecessarily.
-    fn save_position_async(&mut self) {
+    pub(crate) fn save_position_async(&mut self) {
         if cfg!(test) || self.local.now_playing.as_ref().is_none_or(|t| t.narration.is_some()) {
             return;
         }
@@ -2140,7 +2140,11 @@ impl Desk {
     pub fn tick(&mut self, ctx: &mut Context) {
         if !self.player.has_waker() {
             if let Some(waker) = ctx.waker() {
-                self.player.set_waker(move || waker.wake());
+                self.player.set_waker(move || {
+                    waker.wake();
+                    #[cfg(target_os = "android")]
+                    phone::wake();
+                });
             }
         }
         self.set_net_paused(false);
@@ -2372,7 +2376,10 @@ impl Desk {
             self.media = media::Media::start(w, &self.player)
         }
         if let Some(m) = &mut self.media {
-            self.v.media_error = m.sync(&self.audio).is_err()
+            // The phone takes the sound for itself and stays awake for what these controls show, so
+            // there they never show another device.
+            let shown = if cfg!(target_os = "android") { &self.local } else { &self.audio };
+            self.v.media_error = m.sync(shown).is_err()
         }
         if self.v.fullscreen != w.fullscreen().is_some() {
             if self.v.fullscreen {

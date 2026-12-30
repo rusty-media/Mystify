@@ -192,8 +192,12 @@ androidComponents {
                 if (isRelease) listOf("arm64-v8a")
                 else providers.gradleProperty("mystify.abi").orNull?.split(",") ?: listOf("arm64-v8a", "x86_64"),
             )
-            // The test tone is for debug builds only: -Pmystify.tone=true.
-            features.set(if (!isRelease && providers.gradleProperty("mystify.tone").orNull == "true") listOf("tone") else emptyList())
+            // For debug builds only: -Pmystify.tone=true is a test tone in place of the app, and
+            // -Pmystify.lab=true the app with an invented catalog. See crates/mystify-android/Cargo.toml.
+            features.set(
+                if (isRelease) emptyList()
+                else listOf("tone", "lab").filter { providers.gradleProperty("mystify.$it").orNull == "true" },
+            )
             jobs.set(providers.gradleProperty("mystify.cargoJobs"))
             workspace.set(rootDir.resolve(".."))
             ndk.set(androidComponents.sdkComponents.ndkDirectory)

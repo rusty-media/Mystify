@@ -419,7 +419,7 @@ impl Desk {
         tracks: &[Track],
         sort: PlaylistSortSetting,
         uri: &str,
-    ) -> std::rc::Rc<Vec<usize>> {
+    ) -> Arc<Vec<usize>> {
         let scope = session::track_sort_scope(uri, &self.route);
         let ptr = tracks.as_ptr() as usize;
         let len = tracks.len();
@@ -430,14 +430,14 @@ impl Desk {
         }
         let mut order = playlist_sort_order(tracks, sort);
         self.visible_track_order(uri, tracks, &mut order);
-        let rc = std::rc::Rc::new(order);
+        let rc = Arc::new(order);
         self.v.list_order = Some((ptr, len, sort, scope, rc.clone()));
         rc
     }
 
     fn collection(&mut self, ui: &mut Ui, p: &Page) {
         let mut liked_list = false;
-        let mut order: Option<std::rc::Rc<Vec<usize>>> = None;
+        let mut order: Option<Arc<Vec<usize>>> = None;
         if let Page::List(l) = p {
             liked_list = l.uri == LIKED || l.uri == LIKED_SONGS_URI || self.route.uri() == LIKED;
             let sort = self.playlist_sort_for(&l.uri, liked_list);

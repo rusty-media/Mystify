@@ -186,7 +186,7 @@ impl Commands {
         self.wake.notify_one();
     }
 
-    /// Keeps commands for later, which is what happens until the interface is connected.
+    /// Keeps commands for later, which is what happens until the app is connected.
     pub fn disconnect(&self) {
         self.lock().control = None;
     }
@@ -221,40 +221,6 @@ impl Commands {
 pub fn commands() -> &'static Arc<Commands> {
     static COMMANDS: OnceLock<Arc<Commands>> = OnceLock::new();
     COMMANDS.get_or_init(|| Arc::new(Commands::new()))
-}
-
-/// Stands in until the real player is connected: it only logs, and the back gesture leaves the app.
-pub struct LogOnly {
-    pub host: Arc<dyn Host>,
-}
-
-impl PlayerControl for LogOnly {
-    fn play(&self) {
-        log::info!("command: play (no player connected)");
-    }
-    fn pause(&self) {
-        log::info!("command: pause (no player connected)");
-    }
-    fn next(&self) {
-        log::info!("command: next (no player connected)");
-    }
-    fn previous(&self) {
-        log::info!("command: previous (no player connected)");
-    }
-    fn seek(&self, position_ms: u64) {
-        log::info!("command: seek to {position_ms} ms (no player connected)");
-    }
-    fn stop(&self) {
-        log::info!("command: stop (no player connected)");
-    }
-    fn focus_lost(&self) {
-        log::info!("command: audio focus lost (no player connected)");
-    }
-    fn back(&self) {
-        if let Err(e) = self.host.move_to_back() {
-            log::warn!("back gesture: {e}");
-        }
-    }
 }
 
 #[cfg(test)]
@@ -367,44 +333,5 @@ mod tests {
         let (second, rx_second) = recorder();
         commands.connect(second);
         assert_eq!(rx_second.recv_timeout(WAIT), Ok(Command::Pause));
-    }
-
-    struct Leaving(Mutex<u32>);
-
-    impl Host for Leaving {
-        fn publish(&self, _: &NowPlaying) -> Result<(), HostError> {
-            Ok(())
-        }
-        fn load_key(&self) -> Result<Option<[u8; KEY_LEN]>, HostError> {
-            Err(HostError::KeyLocked)
-        }
-        fn save_key(&self, _: &[u8; KEY_LEN]) -> Result<(), HostError> {
-            Ok(())
-        }
-        fn open_link(&self, _: &str) -> Result<(), HostError> {
-            Ok(())
-        }
-        fn copy_text(&self, _: &str) -> Result<(), HostError> {
-            Ok(())
-        }
-        fn move_to_back(&self) -> Result<(), HostError> {
-            *self.0.lock().unwrap() += 1;
-            Ok(())
-        }
-    }
-
-    #[test]
-    fn without_a_player_the_back_gesture_leaves_the_app() {
-        let host = Arc::new(Leaving(Mutex::new(0)));
-        let stand_in = LogOnly { host: host.clone() };
-        stand_in.back();
-        stand_in.play();
-        assert_eq!(*host.0.lock().unwrap(), 1);
-    }
-
-    #[test]
-    fn a_locked_key_is_an_error_and_not_an_empty_answer() {
-        let host = Leaving(Mutex::new(0));
-        assert_eq!(host.load_key(), Err(HostError::KeyLocked));
     }
 }

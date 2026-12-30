@@ -102,7 +102,11 @@ fn asset_name(version: &str) -> String {
 
 #[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]
 fn asset_name(version: &str) -> String {
-    format!("Mystify-{version}-linux-x86_64")
+    if cfg!(target_os = "android") {
+        format!("Mystify-{version}-android-arm64.apk")
+    } else {
+        format!("Mystify-{version}-linux-x86_64")
+    }
 }
 
 fn http_client(seconds: u64) -> Result<reqwest::blocking::Client, String> {
@@ -537,8 +541,8 @@ fn stage_update(
     Ok(StagedUpdate {
         install: StagedInstall::ReplaceExe {
             stage,
-            target,
             spawn: target.clone(),
+            target,
             user_desktop: desktop,
         },
         cleanup: true,
@@ -794,6 +798,10 @@ impl Updater {
         }
         #[cfg(target_os = "macos")]
         if mac_place::uninstalled() {
+            return;
+        }
+        // Only Android itself can install an app.
+        if cfg!(target_os = "android") {
             return;
         }
         self.quiet_check = true;

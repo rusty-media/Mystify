@@ -2,7 +2,6 @@
 use super::*;
 use menus::Menu;
 use rust_glass::widgets::scroll::{scroll_offset, scroll_to, set_scroll_offset};
-use std::rc::Rc;
 
 /// Library filters. At most four choices; none selected means everything.
 pub const KINDS: [&str; 6] = ["Playlists", "Albums", "Artists", "Podcasts", "Audiobooks", "Folders"];
@@ -304,7 +303,7 @@ pub struct Found {
     downloaded: bool,
     sort: LibrarySort,
     q: String,
-    items: Rc<Vec<LibraryItem>>,
+    items: Arc<Vec<LibraryItem>>,
 }
 pub(crate) struct LocalAlbum {
     pub album: String,
@@ -329,12 +328,12 @@ pub struct LocalCollectionIndex {
     len: usize,
     first_uri: String,
     last_uri: String,
-    data: Rc<LocalCollectionData>,
+    data: Arc<LocalCollectionData>,
 }
 
 impl LocalCollectionIndex {
     /// Returns the cached album/artist grouping for `ts`, rebuilding only when the slice changes.
-    pub(crate) fn get_or_build(slot: &mut Option<Self>, ts: &[Track]) -> Rc<LocalCollectionData> {
+    pub(crate) fn get_or_build(slot: &mut Option<Self>, ts: &[Track]) -> Arc<LocalCollectionData> {
         let ptr = ts.as_ptr() as usize;
         let len = ts.len();
         let first_uri = ts.first().map(|t| t.uri.as_str()).unwrap_or("");
@@ -390,7 +389,7 @@ impl LocalCollectionIndex {
         }
         albums.sort_by(|a, b| a.album_lower.cmp(&b.album_lower));
         artists.sort_by(|a, b| a.artist_lower.cmp(&b.artist_lower));
-        let data = Rc::new(LocalCollectionData { albums, artists });
+        let data = Arc::new(LocalCollectionData { albums, artists });
         *slot = Some(LocalCollectionIndex {
             ptr,
             len,
@@ -566,7 +565,7 @@ fn filter<'a>(
 
 impl Desk {
     /// What the column and the library page show, or the `whole` library for the rail.
-    pub fn found(&mut self, whole: bool) -> Option<Rc<Vec<LibraryItem>>> {
+    pub fn found(&mut self, whole: bool) -> Option<Arc<Vec<LibraryItem>>> {
         // Folded, the field of the library is gone, and so is what it filtered.
         let q = if whole { "" } else { self.library_filter() }.to_owned();
         let kind = self.v.kind.filter(|_| !whole);
@@ -590,7 +589,7 @@ impl Desk {
         owner: Option<PlaylistOwnerFilter>,
         downloaded: bool,
         q: String,
-    ) -> Option<Rc<Vec<LibraryItem>>> {
+    ) -> Option<Arc<Vec<LibraryItem>>> {
         let page = self.pages.get(route)?.clone();
         let sort = self.extra.library_sort;
         let expand_folders = !q.trim().is_empty() || downloaded;
@@ -635,7 +634,7 @@ impl Desk {
                 _ => &[],
             })
             .chain(cloud_local);
-        let items = Rc::new(filter(all, kind, owner, downloaded.then_some(&self.downloads), &q, sort));
+        let items = Arc::new(filter(all, kind, owner, downloaded.then_some(&self.downloads), &q, sort));
         self.v.found[slot] = Some(Found { page, pages, kind, owner, downloaded, sort, q, items: items.clone() });
         Some(items)
     }
@@ -2460,7 +2459,7 @@ impl Desk {
     }
 
     /// Returns the cached album/artist grouping for `ts`, rebuilding only when the slice changes.
-    fn local_collection_index(&mut self, slot: usize, ts: &[Track]) -> Rc<LocalCollectionData> {
+    fn local_collection_index(&mut self, slot: usize, ts: &[Track]) -> Arc<LocalCollectionData> {
         LocalCollectionIndex::get_or_build(&mut self.v.collection_index[slot], ts)
     }
 
@@ -3637,7 +3636,7 @@ mod local_collection_index_tests {
         let mut slot = None;
         let first = LocalCollectionIndex::get_or_build(&mut slot, &tracks);
         let second = LocalCollectionIndex::get_or_build(&mut slot, &tracks);
-        assert!(Rc::ptr_eq(&first, &second));
+        assert!(Arc::ptr_eq(&first, &second));
     }
 
     #[test]
@@ -3653,13 +3652,13 @@ mod local_collection_index_tests {
         tracks[1].uri = "spotify:local:::c:3".to_string();
         tracks[1].artist_names = "Artist C".to_string();
         let after_boundary = LocalCollectionIndex::get_or_build(&mut slot, &tracks);
-        assert!(!Rc::ptr_eq(&initial, &after_boundary));
+        assert!(!Arc::ptr_eq(&initial, &after_boundary));
         assert_eq!(after_boundary.artists[1].artist, "Artist C");
 
         // Change length -> must rebuild.
         tracks.push(track("spotify:local:::d:4", "Artist D", Some("Album 3")));
         let after_push = LocalCollectionIndex::get_or_build(&mut slot, &tracks);
-        assert!(!Rc::ptr_eq(&after_boundary, &after_push));
+        assert!(!Arc::ptr_eq(&after_boundary, &after_push));
         assert_eq!(after_push.artists.len(), 3);
         assert_eq!(after_push.albums.len(), 3);
     }
@@ -3707,6 +3706,6 @@ mod local_collection_index_tests {
         assert!(first.albums.is_empty());
         assert!(first.artists.is_empty());
         let second = LocalCollectionIndex::get_or_build(&mut slot, &[]);
-        assert!(Rc::ptr_eq(&first, &second));
+        assert!(Arc::ptr_eq(&first, &second));
     }
 }

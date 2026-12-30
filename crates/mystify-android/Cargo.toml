@@ -9,13 +9,17 @@ license.workspace = true
 crate-type = ["cdylib", "rlib"]
 
 [features]
-# Debug only, never in a release: plays a test tone instead of the real player, to try background
-# playback, the notification and the headset buttons before the interface is connected.
-tone = ["dep:cpal"]
+# Debug only, never in a release: a small screen and a test tone in place of the app, to try drawing,
+# the keyboard, background playback and the headset buttons on a phone without a Spotify account.
+tone = ["dep:cpal", "dep:rust-glass"]
+# Debug only, never in a release: the app with its invented catalog, without a Spotify account. It
+# plays real files from the folders that `local_folders` in `prefs.json` names.
+lab = ["mystify/lab"]
 
 [dependencies]
 log = "0.4"
-rust-glass = { path = "../../vendor/rust-glass" }
+mystify = { path = "../mystify" }
+rust-glass = { path = "../../vendor/rust-glass", optional = true }
 cpal = { version = "0.18", optional = true }
 
 [target.'cfg(target_os = "android")'.dependencies]
