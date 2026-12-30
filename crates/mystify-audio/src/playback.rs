@@ -760,6 +760,8 @@ impl Output {
                 }
             })
             .ok_or("audio output device unavailable")?;
+        // Only Windows changes it.
+        #[cfg_attr(not(target_os = "windows"), allow(unused_mut))]
         let mut config = device
             .default_output_config()
             .map_err(|e| format!("default output config: {e}"))?
