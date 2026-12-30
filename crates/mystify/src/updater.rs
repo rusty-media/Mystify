@@ -12,9 +12,9 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
-/// The repository this copy is built from. Its releases replace the running program, so never name
-/// one that somebody else publishes to.
-const RELEASES_API: &str = "https://api.github.com/repos/thanhngochoang/Mystify/releases/latest";
+/// Where the latest release is described, set while building. Those releases replace the running
+/// program, so a build that names no address has no updates.
+const RELEASES_API: Option<&str> = option_env!("MYSTIFY_RELEASES_API");
 const MAX_UPDATE_BYTES: u64 = 400 * 1024 * 1024;
 
 #[derive(Clone, Debug, serde::Deserialize)]
@@ -115,9 +115,10 @@ fn http_client(seconds: u64) -> Result<reqwest::blocking::Client, String> {
 }
 
 fn fetch_latest() -> Result<Option<UpdateRelease>, String> {
+    let address = RELEASES_API.filter(|a| !a.is_empty()).ok_or("this build has no update address")?;
     let client = http_client(18)?;
     let response = client
-        .get(RELEASES_API)
+        .get(address)
         .header("Accept", "application/vnd.github+json")
         .header("Cache-Control", "no-cache")
         .send()
@@ -1643,7 +1644,7 @@ mod tests {
     use super::*;
 
     #[test]
-    #[ignore = "queries Mystify's public GitHub release metadata"]
+    #[ignore = "queries public GitHub release metadata, needs MYSTIFY_RELEASES_API"]
     fn check_public_release() {
         let latest = fetch_latest().expect("query Mystify releases");
         if let Some(release) = latest {

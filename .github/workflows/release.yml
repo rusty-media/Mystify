@@ -59,6 +59,9 @@ jobs:
       - name: Test
         run: cargo test --locked -p mystify
       - name: Build
+        env:
+          # Where the app looks for updates. Without the variable that is this repository.
+          MYSTIFY_RELEASES_API: ${{ vars.RELEASES_API || format('https://api.github.com/repos/{0}/releases/latest', github.repository) }}
         run: cargo build --locked --release -p mystify
       - name: Package
         shell: pwsh
