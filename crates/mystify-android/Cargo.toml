@@ -1,0 +1,24 @@
+[package]
+name = "mystify-android"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# `cdylib` is what Android loads; `rlib` lets the desktop build check and test the platform-free part.
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+# Debug only, never in a release: plays a test tone instead of the real player, to try background
+# playback, the notification and the headset buttons before the interface is connected.
+tone = ["dep:cpal"]
+
+[dependencies]
+log = "0.4"
+cpal = { version = "0.18", optional = true }
+
+[target.'cfg(target_os = "android")'.dependencies]
+# `game-activity` has to match `androidx.games:games-activity:4.4.0` in `android/app/build.gradle.kts`.
+android-activity = { version = "0.6", features = ["game-activity"] }
+android_logger = "0.15"
+jni = "0.22"
