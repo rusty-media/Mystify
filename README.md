@@ -158,6 +158,8 @@ cargo build --locked --release -p mystify
 
 Cargo outputs the binary to `target/release/Mystify.exe`.
 
+A build of your own does not look for updates. To turn that on, set `MYSTIFY_RELEASES_API` to `https://api.github.com/repos/<owner>/<repo>/releases/latest` while building. The Release workflow takes it from the repository variable `RELEASES_API`, or uses its own repository.
+
 ### Linux & macOS (experimental source builds)
 
 > [!NOTE]
