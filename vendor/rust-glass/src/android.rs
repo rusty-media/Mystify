@@ -30,12 +30,14 @@ pub(crate) fn remember(app: &AndroidApp) {
 pub(crate) struct Bridge {
     app: AndroidApp,
     sync: FieldSync,
+    /// What the screen reader was shown last.
+    pub seen: Vec<crate::reader::Seen>,
 }
 
 impl Bridge {
     pub fn new(app: AndroidApp) -> Self {
         remember(&app);
-        Bridge { app, sync: FieldSync::default() }
+        Bridge { app, sync: FieldSync::default(), seen: Vec::new() }
     }
 
     /// Whether the keyboard has to be asked again soon, because it is taking over a state.

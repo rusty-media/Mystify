@@ -13,7 +13,7 @@ use crate::bridge::{Cover, Host, NowPlaying, PlayState};
 use crate::tray;
 use mystify_player::{Player, PlayerState};
 use rust_glass::winit::window::Window;
-use std::sync::atomic::{AtomicBool, AtomicI8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI8, AtomicU32, Ordering};
 use std::sync::{mpsc, Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -35,6 +35,8 @@ pub use shell::State;
 pub(crate) use sheets::Sheet;
 
 static HOST: OnceLock<Arc<dyn Host>> = OnceLock::new();
+/// How large text is in the settings of Android, as the bits of an `f32`.
+static TEXT_SIZE: AtomicU32 = AtomicU32::new(0x3f80_0000);
 static UPKEEP: Upkeep = Upkeep::new();
 
 /// Whether the interface for phones is used.
@@ -59,6 +61,32 @@ fn take_back() -> bool {
     BACK.swap(false, Ordering::AcqRel)
 }
 
+/// How much larger than usual the interface is. Everything grows and not only the text, so it stays
+/// together; `rust_glass::Options::min_size` keeps enough of it on the screen.
+pub(crate) fn zoom() -> f32 {
+    f32::from_bits(TEXT_SIZE.load(Ordering::Acquire))
+}
+
+/// The size of text in the settings of Android, where 1 is the usual one.
+pub fn set_text_size(scale: f32) {
+    if scale.is_finite() {
+        TEXT_SIZE.store(scale.clamp(0.85, 2.).to_bits(), Ordering::Release);
+        tray::wake()
+    }
+}
+
+/// Whether a screen reader such as TalkBack is on.
+pub fn set_screen_reader(on: bool) {
+    rust_glass::reader::set_on(on);
+    tray::wake()
+}
+
+/// What somebody does through the screen reader.
+pub fn ask(what: rust_glass::reader::Ask) {
+    rust_glass::reader::ask(what);
+    tray::wake()
+}
+
 /// Goes to the home screen. The music goes on.
 fn leave() {
     if let Some(Err(e)) = HOST.get().map(|host| host.move_to_back()) {
@@ -70,6 +98,9 @@ fn leave() {
 pub(crate) fn wake() {
     UPKEEP.wake()
 }
+
+/// The narrowest page in points. Large text stops growing there.
+const SMALLEST: f32 = 280.;
 
 #[cfg(target_os = "android")]
 mod start {
@@ -115,7 +146,7 @@ mod start {
                 UPKEEP.run(|| lock(&kept).in_background())
             })
             .map_err(|e| e.to_string())?;
-        let options = rust_glass::Options { title: "Mystify".into(), min_size: (320., 320.), ..Default::default() };
+        let options = rust_glass::Options { title: "Mystify".into(), min_size: (SMALLEST, SMALLEST), ..Default::default() };
         let result = rust_glass::run_android(android, options, Phone(app));
         drop(entered);
         rt.shutdown_timeout(Duration::from_millis(250));
@@ -164,6 +195,11 @@ mod start {
         }
         fn file_dropped(&mut self, ctx: &mut Context, path: &Path) {
             lock(&self.0).file_dropped(ctx, path)
+        }
+        fn seen(&mut self, seen: &[rust_glass::reader::Seen]) {
+            if let Some(Err(e)) = HOST.get().map(|host| host.show_to_reader(seen)) {
+                log::warn!("screen reader: {e}")
+            }
         }
     }
 

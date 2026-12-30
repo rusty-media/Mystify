@@ -784,8 +784,8 @@ pub fn add_fonts(ctx: &mut Context) {
 impl App for Mystify {
     fn zoom(&self) -> f32 {
         if on_phone() {
-            // Android already says how large a point is.
-            return 1.;
+            #[cfg(any(target_os = "android", test))]
+            return phone::zoom();
         }
         if self.mini.active() { return 1.; }
         // Spotify's 100 % is about a step smaller than the glass layout's usual size.

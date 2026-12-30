@@ -7,7 +7,8 @@ fn say(ui: &mut Ui, s: &str, size: f32, weight: Weight, color: Color) {
     let style = TextStyle::new(size).weight(weight).wrap(ui.available_width() - 2. * 24.).align(TextAlign::Center);
     let l = ui.layout_text(s, &style);
     let a = row(ui, l.size.y);
-    ui.painter().text(vec2(a.left() + 24., a.top()), &l, color)
+    ui.painter().text(vec2(a.left() + 24., a.top()), &l, color);
+    speak(ui, a, s)
 }
 
 fn wide_button(ui: &mut Ui, key: &str, label: &str, primary: bool) -> bool {

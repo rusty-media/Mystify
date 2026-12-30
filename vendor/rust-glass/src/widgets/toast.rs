@@ -1,5 +1,6 @@
 //! Toasts: short messages at the top of the window.
 
+use crate::accessibility::Role;
 use crate::animation::{POINTS, Spring, Tuning};
 use crate::context::{Context, Id, Order};
 use crate::geometry::{Rect, Vec2, lerp, smoothstep, vec2};
@@ -53,17 +54,22 @@ pub(crate) fn show_toasts(ctx: &mut Context) {
         if show {
             next_hide = next_hide.min(2.6 - age);
         }
-        let l = ctx.text.layout(&t.text, &TextStyle::new(14.0).weight(Weight::Semibold));
         let iw = if t.icon.is_some() { 28.0 } else { 0.0 };
-        let full = vec2(l.size.x + iw + 40.0, 46.0);
+        // A long message takes more lines instead of leaving the screen.
+        let room = (ctx.screen.width() - iw - 40.0 - 24.0).max(80.0);
+        let l = ctx.text.layout(&t.text, &TextStyle::new(14.0).weight(Weight::Semibold).wrap(room));
+        let full = vec2(l.size.x + iw + 40.0, (l.size.y + 26.0).max(46.0));
         // Starts as a small drop at the top edge.
         let size = vec2(lerp(46.0, full.x, t.t.value), lerp(34.0, full.y, t.t.value.min(1.1)));
-        let cy = lerp(-30.0, t.y.value + 23.0, t.t.value);
+        let cy = lerp(-30.0, t.y.value + full.y * 0.5, t.t.value);
         let r = Rect::from_center_size(vec2(ctx.screen.center().x, cy), size.max(Vec2::splat(8.0)));
-        shapes.push(GlassShape::new(r, Corner::Capsule));
+        shapes.push(GlassShape::new(r, if full.y > 60.0 { Corner::from(23.0) } else { Corner::Capsule }));
         faces.push((r, l, t.icon, t.t.value, iw));
         if show {
-            y += 54.0;
+            if let Some(n) = ctx.access_node(Id::new(("toast", t.key)), Role::Label, r, layer) {
+                n.label(t.text.as_str());
+            }
+            y += full.y + 8.0;
         }
     }
     list.retain(|t| t.born.is_some_and(|b| now - b < 2.6) || t.t.value > 0.01);

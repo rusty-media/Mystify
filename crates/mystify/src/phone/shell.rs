@@ -81,6 +81,7 @@ impl Desk {
 
     /// Before anything else looks at the input of this frame.
     pub(crate) fn phone_input(&mut self, ctx: &mut Context) {
+        // The page of the release has the news, and most of them are about the desktop.
         self.news = None;
         let asked = take_back();
         if (ctx.input.take_back() || asked) && !self.phone_back(ctx) {
@@ -290,6 +291,10 @@ impl Desk {
                 let b = sub(tabs, i as f32 * each, 0., each, TABS);
                 let on = i == self.v.phone.tab;
                 let r = row_hit(ui, ("tab", i), b, tr(label));
+                ui.ctx.access_describe(r.id, |n| {
+                    n.role = rust_glass::accessibility::Role::Tab;
+                    n.selected(on);
+                });
                 let down = press(ui, &r).clamp(0., 1.);
                 let color = if on { c.accent } else { c.muted }.lerp(c.text, down * 0.6);
                 ui.painter().icon(vec2(b.center().x, b.top() + 24.), 24., icon, color);

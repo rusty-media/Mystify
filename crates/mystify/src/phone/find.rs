@@ -59,6 +59,7 @@ impl Desk {
                         }
                     }
                 }
+                self.phone_update(ui, c);
                 let Some(h) = data else {
                     let route = self.route.clone();
                     return self.phone_waiting(ui, sub(below, 0., 60., below.width(), (below.height() - 60.).max(1.)), &route);

@@ -75,6 +75,7 @@ impl Desk {
             let l = clamp(ui, name, 24., Weight::Bold, w - 2. * SIDE, 3);
             let a = row(ui, l.size.y + 4.);
             ui.painter().text(vec2(a.left() + SIDE, a.top()), &l, c.text);
+            speak(ui, a, name);
             let facts = tf(
                 "{followers} followers, {following} following, {playlists} public playlists",
                 &[
@@ -130,6 +131,7 @@ impl Desk {
             let l = clamp(ui, title, 22., Weight::Bold, w - 2. * SIDE, 4);
             let a = row(ui, l.size.y);
             ui.painter().text(vec2(a.left() + SIDE, a.top()), &l, c.text);
+            speak(ui, a, title);
             let a = row(ui, TOUCH);
             if tap(ui, "show", a, &e.show_name, 0.).clicked() {
                 this.open(ui.ctx, &e.show_uri)

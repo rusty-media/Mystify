@@ -81,6 +81,8 @@ dependencies {
     implementation("androidx.appcompat:appcompat:1.7.1")
     implementation("androidx.activity:activity:1.10.1")
     implementation("androidx.core:core:1.16.0")
+    // For screen readers. AppCompat brings it anyway.
+    implementation("androidx.customview:customview:1.1.0")
     implementation("androidx.media3:media3-common:1.11.2")
     implementation("androidx.media3:media3-session:1.11.2")
 

@@ -47,6 +47,7 @@ pub mod geometry;
 pub(crate) mod gpu;
 pub use gpu::hide_unused_nvidia_vulkan;
 mod raster;
+pub mod reader;
 pub mod headless;
 pub mod icon;
 mod ime_sync;

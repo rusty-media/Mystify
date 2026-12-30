@@ -76,13 +76,19 @@ impl Phone {
                 continue;
             }
             // Lines of lyrics are as wide as the screen, and close to each other so they can be read.
-            let high = if page == "lyrics" && n.rect.width() > 300. { 40. } else { 47.9 };
+            let high = if page == "lyrics" && n.rect.width() > screen.width() * 0.8 { 40. } else { 47.9 };
             if n.rect.width() < 47.9 || n.rect.height() < high {
                 bad.push(format!("{:?} is {:.0}×{:.0}", n.label, n.rect.width(), n.rect.height()))
             }
             // Lists go below the status bar on purpose, but what stays in place does not.
             if n.rect.bottom() <= safe.top {
                 bad.push(format!("{:?} is under the status bar", n.label))
+            }
+        }
+        // What a screen reader gets: all of it has something to say, and nothing lies behind something.
+        for s in ctx.seen() {
+            if s.text.trim().is_empty() && s.role != Role::ScrollView {
+                bad.push(format!("a {:?} at {:?} says nothing", s.role, s.pixels))
             }
         }
         assert!(bad.is_empty(), "{page}:\n{}", bad.join("\n"));
@@ -196,6 +202,74 @@ async fn phone_tour_big_dark_with_long_names() {
 #[ignore = "needs MYSTIFY_FIXTURE and a GPU"]
 async fn phone_tour_big_light() {
     tour(BIG_PHONE, true, false).await
+}
+
+/// The largest text of Android on a small phone: everything is larger, so there is less room.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs MYSTIFY_FIXTURE and a GPU"]
+async fn phone_tour_large_text() {
+    tour((280, 622), false, true).await
+}
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs MYSTIFY_FIXTURE and a GPU"]
+async fn phone_tour_large_text_plain() {
+    tour((280, 622), true, false).await
+}
+
+/// A new version shows on Home and in the settings. Android installs it, so it only opens the page.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs MYSTIFY_FIXTURE and a GPU"]
+async fn phone_update_opens_its_page() {
+    let mut w = Phone::new(SMALL_PHONE, EDGES).await;
+    w.desk().updater.simulated_update = Some(true);
+    w.desk().updater.check_now();
+    w.wait().await;
+    assert!(!w.desk().updater.visible());
+    w.open("Update to 99.0.0").await;
+    w.save("phone-update-home");
+    let opened = |w: &Phone| w.host.ctx.host_commands.iter().any(|c| matches!(c, rust_glass::context::HostCommand::OpenUrl(u) if u == "https://example.com/99.0.0"));
+    assert!(opened(&w), "{:?}", w.host.ctx.host_commands.len());
+    w.open("Dismiss").await;
+    assert!(w.node("Update to 99.0.0").is_none());
+}
+
+/// What TalkBack reads on some pages, and what it does.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs MYSTIFY_FIXTURE and a GPU"]
+async fn phone_with_a_screen_reader() {
+    use rust_glass::accessibility::Action;
+    let mut w = Phone::new(SMALL_PHONE, EDGES).await;
+    w.play("water", 1, 74_000, true).await;
+    let texts = |w: &Phone| w.host.ctx.seen().into_iter().map(|s| s.text).collect::<Vec<_>>();
+    w.go(list("m_road")).await;
+    let said = texts(&w);
+    let song = w.desk().pages[&list("m_road")].playback().unwrap().2[0].clone();
+    let row = format!("{}, {}", song.title, song.artist_names);
+    assert!(said.iter().any(|s| s.starts_with(&row)), "no {row:?} in {said:#?}");
+    assert!(said.iter().any(|s| s.starts_with("Expand player, ")), "{said:#?}");
+    let tab = w.host.ctx.seen().into_iter().find(|s| s.role == Role::Tab && s.selected).expect("a chosen tab");
+    assert_eq!(tab.text, "Home");
+    // What Now Playing covers is not read.
+    w.open("Expand player").await;
+    let seen = w.host.ctx.seen();
+    assert!(!seen.iter().any(|s| s.role == Role::Tab), "{seen:#?}");
+    let line = seen.iter().find(|s| s.role == Role::Slider).expect("a seek line");
+    let before = w.desk().audio.position_ms;
+    let id = w.node("Seek").unwrap().id;
+    assert_eq!(line.numeric.unwrap().value.round() as u64, before / 1000);
+    w.events(&[E::Access(id, Action::Increment)]);
+    w.wait().await;
+    let now = w.desk().audio.position_ms;
+    assert!((now as i64 - before as i64 - 10_000).abs() < 1500, "{before} to {now}: one step is ten seconds");
+    // Settings say whether a switch is on, and a press turns it.
+    w.back().await;
+    w.go(Route::Settings).await;
+    let on = |w: &Phone| w.host.ctx.seen().into_iter().find(|s| s.text == "Reduce motion").unwrap().toggled;
+    assert_eq!(on(&w), Some(true));
+    let id = w.node("Reduce motion").unwrap().id;
+    w.events(&[E::Access(id, Action::Click)]);
+    w.wait().await;
+    assert_eq!(on(&w), Some(false));
 }
 
 /// The back gesture closes one thing at a time, and leaves the app only at the very end.

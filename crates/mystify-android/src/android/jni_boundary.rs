@@ -7,7 +7,7 @@
 //! Kotlin -> Rust: the `Java_..._Native_*` functions at the bottom, for the Kotlin object `Native`.
 //! They only put a [`Command`] on the channel in [`crate::bridge`] and return.
 
-use crate::bridge::{commands, Command, Cover, Host, HostError, NowPlaying, PlayState, KEY_LEN};
+use crate::bridge::{commands, Action, Ask, Command, Cover, Host, HostError, NowPlaying, PlayState, Role, Seen, KEY_LEN};
 use android_activity::AndroidApp;
 use jni::objects::{JByteArray, JObject, JString, JValue};
 use jni::refs::Global;
@@ -50,6 +50,22 @@ fn state_code(state: PlayState) -> i32 {
         PlayState::Playing => 2,
         PlayState::Paused => 3,
     }
+}
+
+/// Role and state of an element in one number. `ScreenReader.kt` takes it apart.
+fn look(s: &Seen) -> i32 {
+    let kind = match s.role {
+        Role::Label => 0,
+        Role::Heading => 1,
+        Role::Switch | Role::CheckBox => 3,
+        Role::Slider | Role::SpinButton => 4,
+        Role::TextInput | Role::SearchInput | Role::MultilineTextInput | Role::PasswordInput => 5,
+        Role::ScrollView => 7,
+        Role::Image | Role::ProgressIndicator | Role::Meter | Role::Group | Role::List => 6,
+        _ => 2,
+    };
+    let flag = |on: bool, bit: i32| if on { 1 << bit } else { 0 };
+    kind | flag(s.toggled == Some(true), 4) | flag(s.selected, 5) | flag(s.disabled, 6) | flag(s.news, 7)
 }
 
 impl Host for AndroidHost {
@@ -139,6 +155,41 @@ impl Host for AndroidHost {
             Ok(())
         })
     }
+
+    fn show_to_reader(&self, seen: &[Seen]) -> Result<(), HostError> {
+        // The id of each, then the id of what it is in.
+        let ids: Vec<i64> = seen.iter().map(|s| s.id).chain(seen.iter().map(|s| s.page)).map(|id| id as i64).collect();
+        let boxes: Vec<i32> = seen.iter().flat_map(|s| s.pixels).collect();
+        let looks: Vec<i32> = seen.iter().map(look).collect();
+        let numbers: Vec<f32> =
+            seen.iter().flat_map(|s| s.numeric.map_or([0.; 3], |n| [n.value as f32, n.min as f32, n.max as f32])).collect();
+        // One text instead of an array of them: each array element would be a call into Java.
+        let texts = seen.iter().map(|s| s.text.replace('\0', "")).collect::<Vec<_>>().join("\0");
+        self.with(|env, activity| {
+            let id_array = env.new_long_array(ids.len())?;
+            id_array.set_region(env, 0, &ids)?;
+            let box_array = env.new_int_array(boxes.len())?;
+            box_array.set_region(env, 0, &boxes)?;
+            let look_array = env.new_int_array(looks.len())?;
+            look_array.set_region(env, 0, &looks)?;
+            let number_array = env.new_float_array(numbers.len())?;
+            number_array.set_region(env, 0, &numbers)?;
+            let text_array = env.byte_array_from_slice(texts.as_bytes())?;
+            env.call_method(
+                activity,
+                jni_str!("showToReader"),
+                jni_sig!("([J[I[I[F[B)V"),
+                &[
+                    JValue::Object(&id_array),
+                    JValue::Object(&box_array),
+                    JValue::Object(&look_array),
+                    JValue::Object(&number_array),
+                    JValue::Object(&text_array),
+                ],
+            )?;
+            Ok(())
+        })
+    }
 }
 
 // Kotlin -> Rust. The first two arguments are the JNIEnv and the class of the Kotlin `object`;
@@ -186,4 +237,42 @@ pub extern "system" fn Java_io_github_thanhngochoang_mystify_Native_focusLost(_e
 #[no_mangle]
 pub extern "system" fn Java_io_github_thanhngochoang_mystify_Native_back(_env: *mut c_void, _class: *mut c_void) {
     commands().send(Command::Back);
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_github_thanhngochoang_mystify_Native_textSize(_env: *mut c_void, _class: *mut c_void, scale: f32) {
+    mystify_app::phone::set_text_size(scale);
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_github_thanhngochoang_mystify_Native_screenReader(_env: *mut c_void, _class: *mut c_void, on: u8) {
+    mystify_app::phone::set_screen_reader(on != 0);
+}
+
+/// `what`: 0 press, 1 type here, 2 one step up, 3 one step down. The same numbers are in `ScreenReader.kt`.
+#[no_mangle]
+pub extern "system" fn Java_io_github_thanhngochoang_mystify_Native_readerAct(
+    _env: *mut c_void,
+    _class: *mut c_void,
+    id: i64,
+    what: i32,
+) {
+    let action = match what {
+        0 => Action::Click,
+        1 => Action::Focus,
+        2 => Action::Increment,
+        3 => Action::Decrement,
+        _ => return,
+    };
+    mystify_app::phone::ask(Ask::Act(id as u64, action));
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_github_thanhngochoang_mystify_Native_readerScroll(
+    _env: *mut c_void,
+    _class: *mut c_void,
+    id: i64,
+    on: u8,
+) {
+    mystify_app::phone::ask(Ask::Scroll { id: id as u64, on: on != 0 });
 }

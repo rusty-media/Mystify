@@ -347,6 +347,7 @@ impl Desk {
         let title = clamp(ui, h.title, 24., Weight::Bold, w - 2. * SIDE, 3);
         let a = row(ui, title.size.y + 4.);
         ui.painter().text(vec2(a.left() + SIDE, a.top()), &title, c.text);
+        speak(ui, a, h.title);
         let by = if h.artists.is_empty() { h.owner.to_owned() } else { h.artists.iter().map(|x| x.name.as_str()).collect::<Vec<_>>().join(", ") };
         if !by.is_empty() {
             // A line of 48 points, so it can be hit, that takes only 32.
@@ -468,6 +469,7 @@ impl Desk {
         let a = row(ui, l.size.y.max(TOUCH));
         let r = tap(ui, ("blurb", key), a, if open { tr("Show less") } else { tr("Show more") }, 0.);
         ui.painter().text(vec2(a.left() + SIDE, a.top()), &l, c.muted);
+        speak(ui, a, s);
         if r.clicked() {
             if open { self.v.opened.remove(key); } else { self.v.opened.insert(key.to_owned()); }
             ui.ctx.request_repaint()

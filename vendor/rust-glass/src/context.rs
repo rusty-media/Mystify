@@ -333,6 +333,8 @@ pub struct Context {
     prev_hits: Vec<Hit>,
     pub(crate) hovered: Option<Id>,
     pub(crate) scroll_target: [Option<Id>; 2],
+    /// The scroll areas of this frame, only kept for a screen reader.
+    pub(crate) pages: Vec<crate::reader::Page>,
     pub(crate) autoscroll: Option<Autoscroll>,
     pub(crate) active: Option<Id>,
     pub(crate) focus: Option<Id>,
@@ -450,6 +452,7 @@ impl Context {
             prev_hits: Vec::new(),
             hovered: None,
             scroll_target: [None; 2],
+            pages: Vec::new(),
             autoscroll: None,
             active: None,
             focus: None,
@@ -514,6 +517,7 @@ impl Context {
             self.input.pointer = prev_pointer;
         }
         self.access.nodes.clear();
+        self.pages.clear();
         self.access.requests.clear();
         for e in events {
             if let Event::Access(id, a) = e {
@@ -1437,6 +1441,31 @@ impl Context {
                 n.label = label.to_string();
             }
         }
+    }
+
+    /// Changes how `id` was described this frame, such as whether a switch is on.
+    pub fn access_describe(&mut self, id: Id, describe: impl FnOnce(&mut Node)) {
+        if let Some(n) = self.access.nodes.iter_mut().rev().find(|n| n.id == id) {
+            describe(n);
+        }
+    }
+
+    /// Where a layer is, from the back to the front.
+    pub(crate) fn layer_rank(&self, layer: usize) -> (Order, u64, usize) {
+        let l = &self.layers[layer];
+        (l.order, l.z, layer)
+    }
+    pub(crate) fn is_toast(&self, layer: usize) -> bool {
+        self.layers[layer].order == Order::Toast
+    }
+    /// The part of a widget that took input in this frame.
+    pub(crate) fn hit_area(&self, id: Id) -> Option<Rect> {
+        self.hits.iter().find(|h| h.id == id && h.scroll == 0).map(|h| h.rect)
+    }
+    /// The layer that a touch at `p` would reach.
+    pub(crate) fn top_layer_at(&self, p: Vec2) -> Option<usize> {
+        let hits = self.hits.iter().filter(|h| h.scroll == 0 && h.rect.contains(p));
+        hits.map(|h| h.layer).max_by_key(|&l| self.layer_rank(l))
     }
 
     /// Returns the nodes described so far this frame.

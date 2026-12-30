@@ -64,7 +64,7 @@ fn device(id: &str, volume: f32) -> DeviceInfo {
     DeviceInfo {
         name: device_name().into(),
         device_id: id.into(),
-        device_type: DeviceType::COMPUTER.into(),
+        device_type: if on_phone() { DeviceType::SMARTPHONE } else { DeviceType::COMPUTER }.into(),
         device_software_version: mystify_core::client::SPOTIFY_DESKTOP_VERSION.into(),
         spirc_version: "3.2.6".into(),
         volume: (volume.clamp(0., 1.) * 65535.).round() as u32,
@@ -72,7 +72,7 @@ fn device(id: &str, volume: f32) -> DeviceInfo {
         is_private_session: false,
         client_id: "65b708073fc0480ea92a077233ca87bd".into(),
         brand: "spotify".into(),
-        model: "PC desktop".into(),
+        model: if on_phone() { "Android phone" } else { "PC desktop" }.into(),
         license: "premium".into(),
         capabilities: MessageField::some(Capabilities {
             can_be_player: true,

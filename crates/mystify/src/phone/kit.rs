@@ -52,6 +52,13 @@ pub fn button(ui: &mut Ui, key: impl Hash, a: Rect, label: &str, icon: Option<Ic
     r.clicked()
 }
 
+/// Tells the screen reader which one of several is chosen.
+pub fn chosen(ui: &mut Ui, r: &Response, on: bool) {
+    ui.ctx.access_describe(r.id, |n| {
+        n.selected(on);
+    })
+}
+
 /// One line of chips that scrolls sideways. Returns the one that was pressed.
 pub fn chips(ui: &mut Ui, id: &'static str, labels: &[(&str, bool)]) -> Option<usize> {
     let c = colors();
@@ -64,6 +71,7 @@ pub fn chips(ui: &mut Ui, id: &'static str, labels: &[(&str, bool)]) -> Option<u
             let a = ui.allocate(vec2(wide.max(TOUCH), TOUCH));
             ui.space(8.);
             let r = row_hit(ui, (id, i), a, label);
+            chosen(ui, &r, *on);
             let down = press(ui, &r).clamp(0., 1.);
             let b = sub(a, 0., 6., a.width(), 36.);
             let (fill, color) = if *on { (c.accent, c.on_accent) } else { (c.raised, c.text) };
@@ -98,7 +106,10 @@ pub fn field(ui: &mut Ui, key: impl Hash, a: Rect, value: &mut String, hint: &st
 pub fn caption(ui: &mut Ui, title: &str) {
     ui.space(16.);
     let a = row(ui, 40.);
-    text(ui, sub(a, SIDE, 0., a.width() - 2. * SIDE, 40.), title, 20., Weight::Bold, colors().text)
+    text(ui, sub(a, SIDE, 0., a.width() - 2. * SIDE, 40.), title, 20., Weight::Bold, colors().text);
+    if let Some(said) = ui.ctx.access_nodes().last().map(|n| n.id) {
+        ui.ctx.access_describe(said, |n| n.role = rust_glass::accessibility::Role::Heading)
+    }
 }
 
 /// Text over as many lines as it needs.
@@ -108,7 +119,8 @@ pub fn lines_of(ui: &mut Ui, s: &str, size: f32, color: Color) {
     }
     let l = ui.layout_text(s, &TextStyle::new(size).wrap(ui.available_width() - 2. * SIDE));
     let a = row(ui, l.size.y);
-    ui.painter().text(vec2(a.left() + SIDE, a.top()), &l, color)
+    ui.painter().text(vec2(a.left() + SIDE, a.top()), &l, color);
+    speak(ui, a, s)
 }
 
 /// What a page says when it has nothing to show, with a way on.
@@ -122,7 +134,8 @@ pub fn nothing(ui: &mut Ui, icon: Icon, title: &str, detail: &str, action: Optio
         let style = TextStyle::new(size).weight(weight).wrap(ui.available_width() - 2. * 32.).align(TextAlign::Center);
         let l = ui.layout_text(s, &style);
         let a = row(ui, l.size.y + 6.);
-        ui.painter().text(vec2(a.left() + 32., a.top()), &l, color)
+        ui.painter().text(vec2(a.left() + 32., a.top()), &l, color);
+        speak(ui, a, s)
     }
     let Some(label) = action else { return false };
     ui.space(16.);

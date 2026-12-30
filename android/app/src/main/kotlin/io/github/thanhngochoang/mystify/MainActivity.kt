@@ -6,6 +6,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.Color
 import android.media.AudioManager
 import android.net.Uri
@@ -49,6 +50,7 @@ class MainActivity : GameActivity() {
 
     private val vault by lazy { KeyVault(File(filesDir, "keyvault/login.sealed"), KeystoreWrapper()) }
     private val main = Handler(Looper.getMainLooper())
+    private var reader: ScreenReader? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // The interface is dark whatever the phone is set to, so the icons of the bars are light.
@@ -64,6 +66,8 @@ class MainActivity : GameActivity() {
         }
         created = true
         alive = true
+        Native.textSize(resources.configuration.fontScale)
+        reader = ScreenReader(mSurfaceView)
 
         onBackPressedDispatcher.addCallback(
             this,
@@ -76,6 +80,11 @@ class MainActivity : GameActivity() {
         ) {
             askForNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        Native.textSize(newConfig.fontScale)
     }
 
     override fun onDestroy() {
@@ -160,6 +169,12 @@ class MainActivity : GameActivity() {
 
     fun moveToBack() {
         main.post { moveTaskToBack(true) }
+    }
+
+    /** Everything on the screen that can be reached, for TalkBack. See `rust_glass::reader`. */
+    fun showToReader(keys: LongArray, boxes: IntArray, looks: IntArray, numbers: FloatArray, texts: ByteArray) {
+        val nodes = readerNodes(keys, boxes, looks, numbers, texts)
+        main.post { reader?.show(nodes) }
     }
 
     companion object {

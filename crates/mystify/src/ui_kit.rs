@@ -263,7 +263,21 @@ fn draw_text(ui: &mut Ui, a: Rect, s: &str, size: f32, weight: Weight, c: Color,
         vec2(x.round(), (a.center().y - l.size.y * 0.5).round()),
         &l,
         c,
-    )
+    );
+    speak(ui, a, s)
+}
+/// Tells the screen reader of a phone about a text that is painted and not a widget. One on a button
+/// becomes part of what the button says, see `rust_glass::reader`.
+pub fn speak(ui: &mut Ui, a: Rect, s: &str) {
+    use rust_glass::accessibility::Role;
+    if !ui.ctx.accessibility() || !on_phone() || ui.opacity < 0.1 {
+        return;
+    }
+    let shown = a.intersect(ui.clip);
+    let id = ui.make_id(("said", s, (a.top() / 4.) as i32, (a.left() / 4.) as i32));
+    if let Some(n) = ui.access(id, Role::Label, shown) {
+        n.label(s);
+    }
 }
 /// Draws clickable text that highlights and underlines on hover.
 pub fn link_text_ex(

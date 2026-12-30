@@ -23,4 +23,13 @@ object Native {
 
     /** The back gesture. Rust decides what it does and calls `moveToBack` at the first page. */
     @JvmStatic external fun back()
+
+    /** How large text is in the settings of Android. 1 is the usual size. */
+    @JvmStatic external fun textSize(scale: Float)
+
+    // ---- For ScreenReader ----
+
+    @JvmStatic external fun screenReader(on: Boolean)
+    @JvmStatic external fun readerAct(key: Long, what: Int)
+    @JvmStatic external fun readerScroll(key: Long, on: Boolean)
 }

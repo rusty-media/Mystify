@@ -25,6 +25,10 @@ fn switch(ui: &mut Ui, label: &str, on: bool, c: Colors) -> bool {
     let l = clamp(ui, label, 16., Weight::Medium, w, 3);
     let a = row(ui, (l.size.y + 24.).max(56.));
     let r = tap(ui, ("switch", label), a, label, 0.);
+    ui.ctx.access_describe(r.id, |n| {
+        n.role = rust_glass::accessibility::Role::Switch;
+        n.toggled(on);
+    });
     ui.painter().text(vec2(a.left() + SIDE, a.center().y - l.size.y / 2.), &l, c.text);
     let t = ui.ctx.animate_bool(r.id.with("on"), on, Tuning::SNAP).clamp(0., 1.);
     let b = Rect::from_center_size(vec2(a.right() - SIDE - 26., a.center().y), vec2(52., 32.));
@@ -37,7 +41,33 @@ fn switch(ui: &mut Ui, label: &str, on: bool, c: Colors) -> bool {
     r.clicked()
 }
 
+fn open_page(ui: &mut Ui, page: String) {
+    ui.ctx.host_commands.push(rust_glass::context::HostCommand::OpenUrl(page))
+}
+
 impl Desk {
+    /// Says on Home that a new version is out. The button opens its page, where the download is.
+    pub(super) fn phone_update(&mut self, ui: &mut Ui, c: Colors) {
+        let Some(version) = self.updater.banner_version(&self.extra.dismissed_update).map(str::to_owned) else { return };
+        let page = self.updater.newer().map_or_else(String::new, |n| n.1.to_owned());
+        let label = tf("Update to {version}", &[("version", &version)]);
+        ui.space(8.);
+        let a = row(ui, 56.);
+        let b = sub(a, SIDE, 0., a.width() - 2. * SIDE, 56.);
+        ui.painter().fill(b, 12., c.raised);
+        let r = tap(ui, "update", sub(b, 0., 0., b.width() - TOUCH - 4., 56.), &label, 12.);
+        ui.painter().icon(vec2(b.left() + 24., b.center().y), 20., Icon::Download, c.accent);
+        text(ui, sub(b, 48., 0., b.width() - 52. - TOUCH, 56.), &label, 15., Weight::Semibold, c.text);
+        if sign(ui, "update-later", b, b.width() - TOUCH - 4., 4., Icon::Close, 18., tr("Dismiss"), c.muted).clicked() {
+            self.extra.dismissed_update = version;
+            self.save();
+            ui.ctx.request_repaint()
+        } else if r.clicked() {
+            open_page(ui, page)
+        }
+        ui.space(8.)
+    }
+
     pub(super) fn phone_settings(&mut self, ui: &mut Ui, a: Rect, place: Place) {
         let c = place.c;
         self.ensure(&Route::Profile);
@@ -198,6 +228,17 @@ impl Desk {
         );
         lines_of(ui, &about, 14., c.muted);
         ui.space(8.);
+        let newer = self.updater.newer().map(|(version, page)| (version.to_owned(), page.to_owned()));
+        let label = newer.as_ref().map_or_else(|| tr("Check for updates").to_owned(), |n| tf("Update to {version}", &[("version", &n.0)]));
+        let summary = self.updater.summary();
+        if line(ui, "updates", &label, &summary, c).clicked() {
+            match newer {
+                Some((_, page)) => open_page(ui, page),
+                None if !self.updater.checking() => self.updater.check_now(),
+                None => {}
+            }
+            ui.ctx.request_repaint()
+        }
         if line(ui, "debug", tr("Copy debug info"), "", c).clicked() {
             self.v.copy_debug_info = true
         }

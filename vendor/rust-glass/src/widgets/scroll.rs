@@ -297,9 +297,25 @@ pub(crate) fn autoscroll_velocity(delta: f32) -> f32 {
                 s.last_move = ui.ctx.time;
                 ui.ctx.request_repaint();
             }
+            if crate::reader::on() {
+                // A screen reader looks for the next element right after it scrolled.
+                ax.offset.set(ax.target)
+            }
             shown[a] = (ax.offset.value * ui.ctx.pixels_per_point).round() / ui.ctx.pixels_per_point;
         }
         let off = [s.axes[0].offset.value, s.axes[1].offset.value];
+
+        if crate::reader::on() {
+            let a = self.y as usize;
+            ui.ctx.pages.push(crate::reader::Page {
+                id,
+                layer: ui.layer,
+                area: view_clip,
+                sideways: !self.y,
+                at: s.axes[a].offset.value.clamp(0.0, max[a]),
+                end: max[a],
+            })
+        }
 
         let (old_clip, old_mask) = (ui.clip, ui.mask);
         // Room for shadows and for glass that swells under a press, on the

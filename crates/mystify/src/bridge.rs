@@ -6,6 +6,8 @@
 //! The thread is the point. winit stops delivering wake-ups once Android pauses the activity, so a
 //! headset button pressed with the screen off must not wait for the event loop.
 
+pub use rust_glass::accessibility::{Action, Role};
+pub use rust_glass::reader::{Ask, Seen};
 use std::collections::VecDeque;
 use std::fmt;
 use std::path::PathBuf;
@@ -93,6 +95,10 @@ pub trait Host: Send + Sync {
     fn copy_text(&self, text: &str) -> Result<(), HostError>;
     /// Sends the app to the background, as the back gesture does at the first page.
     fn move_to_back(&self) -> Result<(), HostError>;
+    /// Gives a screen reader everything that can be reached now.
+    fn show_to_reader(&self, _seen: &[Seen]) -> Result<(), HostError> {
+        Ok(())
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

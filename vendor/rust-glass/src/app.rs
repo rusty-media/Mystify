@@ -138,6 +138,8 @@ pub trait App {
     /// Describes the whole interface for this frame. Runs only when something
     /// changed or an animation is running.
     fn update(&mut self, ctx: &mut Context, info: &FrameInfo);
+    /// What a screen reader can reach has changed, see [`reader`](crate::reader). Android only.
+    fn seen(&mut self, _seen: &[crate::reader::Seen]) {}
     /// Called when a file is dropped on the window.
     fn file_dropped(&mut self, _ctx: &mut Context, _path: &std::path::Path) {}
     /// Called when the user closes the window. Return `false` to keep the
@@ -578,7 +580,7 @@ pub fn run(options: Options, app: impl App + 'static) -> Result<(), String> {
 ///   do nothing. Set [`Options::min_size`] to what the smallest phone has in points, about 320 by
 ///   480: the interface is drawn smaller to fit a window that has less room than that.
 /// - Text goes in through the keyboard of Android, see [`Event::Field`]. Screen readers are not
-///   served: accesskit has no Android adapter in the version that is used here.
+///   served through accesskit: a shell in Java or Kotlin does it with [`reader`](crate::reader).
 /// - [`Context::safe_area`] and [`Context::keyboard_height`] tell what the system covers.
 /// - The back button and gesture arrive as [`Event::Back`].
 /// - winit hands on no [`Waker`] wake-ups between the app going to the background and coming
@@ -932,6 +934,14 @@ impl<A: App> Host<A> {
             self.present = true;
         }
         let time = (now - self.start).as_secs_f64();
+        #[cfg(target_os = "android")]
+        {
+            if self.ctx.accessibility() != crate::reader::on() {
+                self.ctx.set_accessibility(crate::reader::on());
+                self.android.seen.clear();
+            }
+            events.extend(crate::reader::events(&self.ctx));
+        }
         run_ui(&mut self.ctx, &mut self.app, &self.info, size, ppp, time, &events);
         #[cfg(target_os = "macos")]
         {
@@ -946,7 +956,16 @@ impl<A: App> Host<A> {
             }
         }
         #[cfg(target_os = "android")]
-        self.android.after_frame(&self.ctx, time);
+        {
+            self.android.after_frame(&self.ctx, time);
+            if self.ctx.accessibility() {
+                let seen = self.ctx.seen();
+                if seen != self.android.seen {
+                    self.app.seen(&seen);
+                    self.android.seen = seen;
+                }
+            }
+        }
         if self.ctx.accessibility() {
             let (ctx, title) = (&self.ctx, &self.options.title);
             live.access.update_if_active(|| ctx.access_update(title));

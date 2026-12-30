@@ -1,6 +1,10 @@
 //! Now Playing and the lyrics, over the whole screen.
 use super::{colors::Colors, kit::*, sheets::Sheet};
 use crate::*;
+use rust_glass::accessibility::Action;
+
+/// How far a screen reader goes with one step on the seek line, in seconds.
+const STEP: f64 = 10.;
 
 impl Desk {
     pub(super) fn phone_playing(&mut self, ui: &mut Ui, a: Rect, t: &Track, c: Colors) {
@@ -79,6 +83,7 @@ impl Desk {
         let title = clamp(ui, item_title(&t.uri, &t.title), if low { 20. } else { 24. }, Weight::Bold, inner - 60., if low { 1 } else { 2 });
         let titles = title.size.y + 28.;
         ui.painter().text(a.min, &title, c.text);
+        speak(ui, sub(a, 0., 0., inner - 60., title.size.y), item_title(&t.uri, &t.title));
         let artist = sub(a, 0., titles - 24., inner - 60., 24.);
         self.phone_artists(ui, artist, t, c);
         if t.narration.is_none() {
@@ -93,7 +98,9 @@ impl Desk {
         self.phone_seek(ui, sub(a, 0., y, inner, 44.), c);
         y += 44. + room * 0.12;
 
-        let big = if low { 60. } else { 76. };
+        let step = (inner - TOUCH) / 4.;
+        // Smaller where it would lie on the buttons next to it.
+        let big = (2. * (step - 20.)).clamp(54., if low { 60. } else { 76. });
         let middle = y + big / 2.;
         let b = Rect::from_center_size(vec2(a.center().x, a.top() + middle), vec2(big, big));
         let playing = self.audio.is_playing();
@@ -113,7 +120,6 @@ impl Desk {
             self.toggle()
         }
         let dj = self.audio.context_uri == mystify_core::dj::URI;
-        let step = (inner - TOUCH) / 4.;
         let shuffle = self.audio.shuffle && !dj;
         let repeat = self.audio.repeat;
         let signs = [
@@ -156,7 +162,10 @@ impl Desk {
         let chip = y.min(a.height() - TOUCH);
         let mut widths = buttons.map(|(_, label)| ui.ctx.measure(label, 13., Weight::Medium).x);
         // Names of devices and translations can be long. Then the longest gives way.
-        let most = inner - 16. - 3. * 44.;
+        // Where that is not enough, the names matter more than the signs.
+        let signs = widths.iter().sum::<f32>() <= inner - 16. - 3. * 44. || inner >= 280.;
+        let beside = if signs { 24. } else { 0. };
+        let most = inner - 16. - 3. * (20. + beside);
         while widths.iter().sum::<f32>() > most {
             let longest = widths.iter().copied().fold(0., f32::max);
             for w in &mut widths {
@@ -177,9 +186,11 @@ impl Desk {
             let down = press(ui, &r).clamp(0., 1.);
             ui.painter().fill(b, Corner::Capsule, c.raised.lerp(c.pressed, down));
             ui.painter().stroke(b, Corner::Capsule, 1., c.line);
-            let left = b.center().x - (tw + 24.) / 2.;
-            ui.painter().icon(vec2(left + 9., b.center().y), 18., icon, c.text);
-            text(ui, rect(left + 24., b.top(), tw + 2., TOUCH), label, 13., Weight::Medium, c.text);
+            let left = b.center().x - (tw + beside) / 2.;
+            if signs {
+                ui.painter().icon(vec2(left + 9., b.center().y), 18., icon, c.text)
+            }
+            text(ui, rect(left + beside, b.top(), tw + 2., TOUCH), label, 13., Weight::Medium, c.text);
             if r.clicked() {
                 match i {
                     0 => self.v.phone.sheet = Some(Sheet::Devices),
@@ -217,6 +228,16 @@ impl Desk {
         let r = ui.interact(ui.make_id("seek"), rect(a.left() - 8., a.top() - 14., a.width() + 16., TOUCH), Sense::Drag);
         if let Some(n) = ui.access(r.id, rust_glass::accessibility::Role::Slider, r.rect) {
             n.label(tr("Seek"));
+            let at = self.audio.position_ms as f64 / 1000.;
+            n.numeric(at, 0., duration as f64 / 1000., Some(STEP));
+        }
+        // A screen reader moves it in steps, and those also come as arrow keys.
+        for (action, key, by) in [(Action::Increment, Key::Right, STEP), (Action::Decrement, Key::Left, -STEP)] {
+            if ui.ctx.access_requested(r.id, &action) {
+                ui.ctx.input.take_key(key);
+                let to = self.audio.position_ms as f64 + by * 1000.;
+                self.seek_active(to.clamp(0., duration as f64) as u64)
+            }
         }
         let under = r.pointer.map(|p| ((p.x - a.left()) / a.width()).clamp(0., 1.));
         if duration > 0 {

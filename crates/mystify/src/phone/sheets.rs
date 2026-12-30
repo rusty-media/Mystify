@@ -409,6 +409,9 @@ impl Desk {
                 ui.ctx.request_repaint()
             } else if r.released {
                 dropped = self.v.phone.moving.take().map(|(i, by)| (k, i, by))
+            } else if ui.ctx.access_requested(r.id, &rust_glass::accessibility::Action::Click) {
+                // A screen reader cannot drag, so each press moves the song up by one.
+                dropped = Some((k, i, -HIGH))
             }
         });
         if let Some((k, a)) = lifted {
