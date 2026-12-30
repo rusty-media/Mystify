@@ -245,6 +245,7 @@
  "Crossfade length": "क्रॉसफ़ेड की लंबाई",
  "Crossfade songs": "गानों के बीच क्रॉसफ़ेड",
  "Ctrl+Alt+Shift with Space plays or pauses, with ← and → changes the track, with ↑ and ↓ the volume": "Ctrl+Alt+Shift के साथ Space से चलाएँ या रोकें, ← और → से ट्रैक बदलें, ↑ और ↓ से आवाज़ बदलें",
+ "Control+Option+Shift with Space plays or pauses, with ← and → changes the track, with ↑ and ↓ the volume": "Control+Option+Shift के साथ Space से चलाएँ या रोकें, ← और → से ट्रैक बदलें, ↑ और ↓ से आवाज़ बदलें",
  "Currently playing: {format}": "अभी चल रहा है: {format}",
  "Custom": "कस्टम",
  "Custom CSS (hot-reload)": "कस्टम CSS (अपने आप रीलोड)",

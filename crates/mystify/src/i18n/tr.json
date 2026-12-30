@@ -245,6 +245,7 @@
  "Crossfade length": "Çapraz geçiş süresi",
  "Crossfade songs": "Şarkılar arası çapraz geçiş",
  "Ctrl+Alt+Shift with Space plays or pauses, with ← and → changes the track, with ↑ and ↓ the volume": "Ctrl+Alt+Shift ile Boşluk çalar veya duraklatır, ← ve → parçayı, ↑ ve ↓ sesi değiştirir",
+ "Control+Option+Shift with Space plays or pauses, with ← and → changes the track, with ↑ and ↓ the volume": "Control+Option+Shift ile Boşluk çalar veya duraklatır, ← ve → parçayı, ↑ ve ↓ sesi değiştirir",
  "Currently playing: {format}": "Şu an çalan: {format}",
  "Custom": "Özel",
  "Custom CSS (hot-reload)": "Özel CSS (kendiliğinden yenilenir)",

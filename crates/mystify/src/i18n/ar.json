@@ -245,6 +245,7 @@
  "Crossfade length": "مدة التلاشي المتداخل",
  "Crossfade songs": "تلاشي متداخل بين الأغاني",
  "Ctrl+Alt+Shift with Space plays or pauses, with ← and → changes the track, with ↑ and ↓ the volume": "Ctrl+Alt+Shift مع مسافة للتشغيل أو الإيقاف المؤقت، ومع ← و → لتغيير المقطع، ومع ↑ و ↓ لضبط مستوى الصوت",
+ "Control+Option+Shift with Space plays or pauses, with ← and → changes the track, with ↑ and ↓ the volume": "Control+Option+Shift مع مسافة للتشغيل أو الإيقاف المؤقت، ومع ← و → لتغيير المقطع، ومع ↑ و ↓ لضبط مستوى الصوت",
  "Currently playing: {format}": "قيد التشغيل حالياً: {format}",
  "Custom": "مخصّص",
  "Custom CSS (hot-reload)": "CSS مخصّص (إعادة تحميل فورية)",

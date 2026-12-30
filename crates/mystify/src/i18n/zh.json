@@ -245,6 +245,7 @@
  "Crossfade length": "交叉淡化时长",
  "Crossfade songs": "歌曲交叉淡化",
  "Ctrl+Alt+Shift with Space plays or pauses, with ← and → changes the track, with ↑ and ↓ the volume": "Ctrl+Alt+Shift 加空格键播放或暂停，加 ← 和 → 切换曲目，加 ↑ 和 ↓ 调节音量",
+ "Control+Option+Shift with Space plays or pauses, with ← and → changes the track, with ↑ and ↓ the volume": "Control+Option+Shift 加空格键播放或暂停，加 ← 和 → 切换曲目，加 ↑ 和 ↓ 调节音量",
  "Currently playing: {format}": "正在播放：{format}",
  "Custom": "自定义",
  "Custom CSS (hot-reload)": "自定义 CSS（自动重新加载）",

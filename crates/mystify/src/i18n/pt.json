@@ -245,6 +245,7 @@
  "Crossfade length": "Duração do crossfade",
  "Crossfade songs": "Crossfade entre músicas",
  "Ctrl+Alt+Shift with Space plays or pauses, with ← and → changes the track, with ↑ and ↓ the volume": "Ctrl+Alt+Shift com Espaço toca ou pausa, com ← e → muda a faixa, com ↑ e ↓ o volume",
+ "Control+Option+Shift with Space plays or pauses, with ← and → changes the track, with ↑ and ↓ the volume": "Control+Option+Shift com Espaço toca ou pausa, com ← e → muda a faixa, com ↑ e ↓ o volume",
  "Currently playing: {format}": "Tocando agora: {format}",
  "Custom": "Personalizado",
  "Custom CSS (hot-reload)": "CSS personalizado (recarrega sozinho)",

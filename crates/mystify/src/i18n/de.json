@@ -245,6 +245,7 @@
  "Crossfade length": "Länge des Crossfades",
  "Crossfade songs": "Crossfade zwischen Songs",
  "Ctrl+Alt+Shift with Space plays or pauses, with ← and → changes the track, with ↑ and ↓ the volume": "Strg+Alt+Umschalt mit Leertaste spielt oder pausiert, mit ← und → wechselt den Titel, mit ↑ und ↓ die Lautstärke",
+ "Control+Option+Shift with Space plays or pauses, with ← and → changes the track, with ↑ and ↓ the volume": "Control+Option+Shift mit Leertaste spielt oder pausiert, mit ← und → wechselt den Titel, mit ↑ und ↓ die Lautstärke",
  "Currently playing: {format}": "Aktuelle Wiedergabe: {format}",
  "Custom": "Benutzerdefiniert",
  "Custom CSS (hot-reload)": "Benutzerdefiniertes CSS (Hot-Reload)",

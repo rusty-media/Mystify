@@ -885,7 +885,7 @@ impl Desk {
                         },
                     )
                 }
-                if cfg!(windows) {
+                if hotkeys::OFFERED {
                     if this.setting_switch(ui, tr("Shortcuts in other windows"), this.extra.hotkeys) {
                         this.extra.hotkeys ^= true;
                         this.save()
@@ -894,6 +894,7 @@ impl Desk {
                         let taken = this.hotkeys.as_ref().map(|h| h.taken.join(", ")).filter(|keys| !keys.is_empty());
                         match taken {
                             Some(keys) => setting_hint(ui, &tf("Used by another program: {keys}", &[("keys", &keys)])),
+                            None if cfg!(target_os = "macos") => setting_hint(ui, tr("Control+Option+Shift with Space plays or pauses, with ← and → changes the track, with ↑ and ↓ the volume")),
                             None => setting_hint(ui, tr("Ctrl+Alt+Shift with Space plays or pauses, with ← and → changes the track, with ↑ and ↓ the volume")),
                         }
                     }

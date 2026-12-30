@@ -245,6 +245,7 @@
  "Crossfade length": "Duración del fundido",
  "Crossfade songs": "Fundido entre canciones",
  "Ctrl+Alt+Shift with Space plays or pauses, with ← and → changes the track, with ↑ and ↓ the volume": "Ctrl+Alt+Mayús con Espacio reproduce o pausa, con ← y → cambia de canción, con ↑ y ↓ el volumen",
+ "Control+Option+Shift with Space plays or pauses, with ← and → changes the track, with ↑ and ↓ the volume": "Control+Option+Shift con Espacio reproduce o pausa, con ← y → cambia de canción, con ↑ y ↓ el volumen",
  "Currently playing: {format}": "Reproduciendo ahora: {format}",
  "Custom": "Personalizado",
  "Custom CSS (hot-reload)": "CSS personalizado (recarga en caliente)",

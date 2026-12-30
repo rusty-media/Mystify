@@ -245,6 +245,7 @@
  "Crossfade length": "Durée du fondu",
  "Crossfade songs": "Fondu entre les titres",
  "Ctrl+Alt+Shift with Space plays or pauses, with ← and → changes the track, with ↑ and ↓ the volume": "Ctrl+Alt+Maj avec Espace lit ou met en pause, avec ← et → change de titre, avec ↑ et ↓ le volume",
+ "Control+Option+Shift with Space plays or pauses, with ← and → changes the track, with ↑ and ↓ the volume": "Control+Option+Shift avec Espace lit ou met en pause, avec ← et → change de titre, avec ↑ et ↓ le volume",
  "Currently playing: {format}": "Lecture en cours : {format}",
  "Custom": "Personnalisé",
  "Custom CSS (hot-reload)": "CSS personnalisé (rechargement à chaud)",

@@ -245,6 +245,7 @@
  "Crossfade length": "クロスフェードの長さ",
  "Crossfade songs": "曲間のクロスフェード",
  "Ctrl+Alt+Shift with Space plays or pauses, with ← and → changes the track, with ↑ and ↓ the volume": "Ctrl+Alt+Shiftとスペースで再生/一時停止、←と→で曲送り、↑と↓で音量",
+ "Control+Option+Shift with Space plays or pauses, with ← and → changes the track, with ↑ and ↓ the volume": "Control+Option+Shiftとスペースで再生/一時停止、←と→で曲送り、↑と↓で音量",
  "Currently playing: {format}": "再生中：{format}",
  "Custom": "カスタム",
  "Custom CSS (hot-reload)": "カスタムCSS（自動で再読み込み）",

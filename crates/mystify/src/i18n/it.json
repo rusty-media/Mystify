@@ -245,6 +245,7 @@
  "Crossfade length": "Durata della dissolvenza",
  "Crossfade songs": "Dissolvenza tra i brani",
  "Ctrl+Alt+Shift with Space plays or pauses, with ← and → changes the track, with ↑ and ↓ the volume": "Ctrl+Alt+Maiusc con Spazio avvia o mette in pausa, con ← e → cambia brano, con ↑ e ↓ il volume",
+ "Control+Option+Shift with Space plays or pauses, with ← and → changes the track, with ↑ and ↓ the volume": "Control+Option+Shift con Spazio avvia o mette in pausa, con ← e → cambia brano, con ↑ e ↓ il volume",
  "Currently playing: {format}": "In riproduzione: {format}",
  "Custom": "Personalizzato",
  "Custom CSS (hot-reload)": "CSS personalizzato (si ricarica da solo)",

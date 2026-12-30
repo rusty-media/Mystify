@@ -33,7 +33,8 @@ and 17 need its app package, and it also changes `updater.rs` and `text.rs`.
 
 - **`zbus` 5, already in the app**, for the settings portal, the shortcuts portal and Secret Service.
   `ashpd` 0.14 and `secret-service` 6 need `zbus` 6 and would bring a second copy.
-- **`global-hotkey` 0.11** for shortcuts on macOS and X11. It fits the `objc2` versions in use.
+- **No library for shortcuts.** `global-hotkey` was chosen for macOS and X11 together. Without Linux,
+  the few calls to Carbon are in `hotkeys.rs` itself.
 - **`zbus` goes to 5.19.2 or newer** and `zvariant` to 5.15.2 or newer, for the published advisories.
 
 ## Part 1: packages to try
