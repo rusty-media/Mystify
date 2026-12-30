@@ -1504,5 +1504,8 @@
   "Try again and allow access, or sign in again.": "请重试并允许访问，或重新登录。",
   "The Keychain refused the key to it": "钥匙串拒绝提供其密钥",
   "Couldn’t open your saved login.": "无法打开已保存的登录信息。",
-  "Follow system": "跟随系统"
+  "Follow system": "跟随系统",
+  "Playing from": "播放来源",
+  "This phone": "此手机",
+  "Move song": "移动歌曲"
 }

@@ -1504,5 +1504,8 @@
   "Try again and allow access, or sign in again.": "Spróbuj ponownie i zezwól na dostęp albo zaloguj się jeszcze raz.",
   "The Keychain refused the key to it": "Pęk kluczy odmówił dostępu do klucza",
   "Couldn’t open your saved login.": "Nie udało się otworzyć zapisanego logowania.",
-  "Follow system": "Zgodnie z systemem"
+  "Follow system": "Zgodnie z systemem",
+  "Playing from": "Odtwarzanie z",
+  "This phone": "Ten telefon",
+  "Move song": "Przenieś utwór"
 }

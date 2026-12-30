@@ -317,8 +317,8 @@ impl Desk {
             return;
         };
         let screen = ctx.screen;
-        let w = (screen.width() - 96.).clamp(540., 880.);
-        let h = (screen.height() - 76.).clamp(480., 760.);
+        let w = (screen.width() - 96.).clamp(540., 880.).min(screen.width() - 16.);
+        let h = (screen.height() - 76.).clamp(480., 760.).min(screen.height() - 48.);
         let area = Rect::from_center_size(screen.center(), vec2(w, h));
         let reduce = self.extra.reduce;
         let now = ctx.time;

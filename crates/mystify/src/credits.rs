@@ -48,8 +48,8 @@ impl Desk {
             ctx.request_repaint();
         }
         let screen = ctx.screen;
-        let w = (screen.width() - 80.).clamp(480., 680.);
-        let h = (screen.height() - 110.).clamp(420., 640.);
+        let w = (screen.width() - 80.).clamp(480., 680.).min(screen.width() - 16.);
+        let h = (screen.height() - 110.).clamp(420., 640.).min(screen.height() - 48.);
         let area = Rect::from_center_size(screen.center(), vec2(w, h));
         let block = ctx.layer(Id::new("credits-scrim"), Order::Modal);
         ctx.interact(

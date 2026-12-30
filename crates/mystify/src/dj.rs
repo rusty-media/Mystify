@@ -766,6 +766,9 @@ impl Desk {
         if self.dj_access != Some(true) {
             return;
         }
+        if on_phone() && !self.dj.open {
+            return;
+        }
         let id = Id::new("dj-chat");
         let split = id.with("split");
         let t = if self.extra.reduce {

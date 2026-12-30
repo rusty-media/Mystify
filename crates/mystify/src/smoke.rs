@@ -9,12 +9,9 @@ impl App for Demo {
     }
 }
 
-#[test]
-#[ignore = "renders sign-in with a simulated pairing code on a GPU"]
-fn login_screens() {
-    let mut host = Headless::new(760, 540, 1.).unwrap();
-    host.ctx.theme.dark = true;
-    let mut app = Mystify {
+/// The app before anybody has signed in.
+pub(crate) fn signed_out_app(ctx: &mut Context) -> Mystify {
+    Mystify {
         #[cfg(any(windows, target_os = "macos"))]
         start_minimized: false,
         window: None,
@@ -26,7 +23,7 @@ fn login_screens() {
         ended: false,
         locked: false,
         unsaved: false,
-        glow: Some(glow(&mut host.ctx)),
+        glow: Some(glow(ctx)),
         login_since: None,
         proxy: None,
         css: css::CssWatcher::new(css::default_css_path()),
@@ -41,7 +38,15 @@ fn login_screens() {
         monitors: Vec::new(),
         mini: mini::MiniWindow::default(),
         idle_trimmed: false,
-    };
+    }
+}
+
+#[test]
+#[ignore = "renders sign-in with a simulated pairing code on a GPU"]
+fn login_screens() {
+    let mut host = Headless::new(760, 540, 1.).unwrap();
+    host.ctx.theme.dark = true;
+    let mut app = signed_out_app(&mut host.ctx);
     let save = |h: &Headless, name: &str| {
         if let Some(dir) = std::env::var_os("MYSTIFY_SETUP_SHOTS") {
             image::RgbaImage::from_raw(760, 540, h.pixels())

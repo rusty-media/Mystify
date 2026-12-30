@@ -1504,5 +1504,8 @@
   "Try again and allow access, or sign in again.": "أعد المحاولة واسمح بالوصول، أو سجّل الدخول من جديد.",
   "The Keychain refused the key to it": "رفضت سلسلة المفاتيح تسليم مفتاحه",
   "Couldn’t open your saved login.": "تعذّر فتح تسجيل الدخول المحفوظ.",
-  "Follow system": "اتباع النظام"
+  "Follow system": "اتباع النظام",
+  "Playing from": "التشغيل من",
+  "This phone": "هذا الهاتف",
+  "Move song": "نقل الأغنية"
 }

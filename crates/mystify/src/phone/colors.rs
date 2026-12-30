@@ -103,7 +103,7 @@ impl Colors {
     /// Lets the widgets of `rust-glass` use the tokens too. Glass becomes a plain surface, so the
     /// renderer keeps no copies of the picture to blur.
     pub fn apply(&self, ctx: &mut Context) {
-        ctx.theme.flat = Some(self.overlay);
+        ctx.set_flat_surface(Some(self.overlay));
         ctx.theme.accent = self.accent;
         ctx.theme.dark = luminance(self.background) < 0.18;
     }

@@ -424,6 +424,10 @@ impl Desk {
         self.lab_keys(ctx);
         // Keep the live page behind the preview, but never click through it.
         let preview_input = self.v.enlarged_art.is_some().then(|| std::mem::take(&mut ctx.input));
+        #[cfg(any(target_os = "android", test))]
+        if on_phone() {
+            self.phone_input(ctx);
+        }
         let show_news = self.begin(ctx);
         css::set_skin(self.extra.skin.unwrap_or_default());
         self.theme_step(ctx);
@@ -506,6 +510,11 @@ impl Desk {
                 }
             }
         }
+        #[cfg(any(target_os = "android", test))]
+        if on_phone() {
+            self.phone_layout(ctx);
+            return self.finish(ctx, show_news, preview_input);
+        }
         let desktop = self.desktop_background(ctx, true);
         let scope_blocks_backdrop = self.extra.dynamic_accent
             && self.extra.dynamic_theme_scope == DynamicThemeScope::LyricsAndFullscreen
@@ -551,6 +560,10 @@ impl Desk {
             }
             self.layout(ctx)
         }
+        self.finish(ctx, show_news, preview_input)
+    }
+    /// Menus and dialogs over the layout, and what has to be saved.
+    fn finish(&mut self, ctx: &mut Context, show_news: bool, preview_input: Option<rust_glass::input::Input>) {
         self.overlays(ctx, show_news);
         if let Some(input) = preview_input {
             ctx.input = input;
@@ -1298,7 +1311,7 @@ impl Desk {
     }
 }
 
-fn is_track_recent(item: &RecentItem) -> bool {
+pub(crate) fn is_track_recent(item: &RecentItem) -> bool {
     item.kind == EntityKind::Track || item.uri.starts_with("spotify:track:")
 }
 
@@ -1349,7 +1362,7 @@ impl Desk {
         fallback_recent_track(item)
     }
 
-    fn recent_item_menu(&self, item: &RecentItem) -> Option<menus::Menu> {
+    pub(crate) fn recent_item_menu(&self, item: &RecentItem) -> Option<menus::Menu> {
         recent_item_menu_with(item, || self.recent_item_track(item))
     }
 

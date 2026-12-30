@@ -1214,10 +1214,10 @@ impl Desk {
     }
 }
 
-const CACHE_LIMITS_MB: [u64; 7] = [128, 256, 512, 1024, 2048, 5120, 10240];
-const CACHE_LIMIT_LABELS: [&str; 7] = ["128 MB", "256 MB", "512 MB", "1 GB", "2 GB", "5 GB", "10 GB"];
+pub(crate) const CACHE_LIMITS_MB: [u64; 7] = [128, 256, 512, 1024, 2048, 5120, 10240];
+pub(crate) const CACHE_LIMIT_LABELS: [&str; 7] = ["128 MB", "256 MB", "512 MB", "1 GB", "2 GB", "5 GB", "10 GB"];
 
-fn cache_limit_index(mb: u64) -> usize {
+pub(crate) fn cache_limit_index(mb: u64) -> usize {
     CACHE_LIMITS_MB
         .iter()
         .enumerate()

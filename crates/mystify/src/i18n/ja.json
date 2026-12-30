@@ -1504,5 +1504,8 @@
   "Try again and allow access, or sign in again.": "もう一度試してアクセスを許可するか、再度サインインしてください。",
   "The Keychain refused the key to it": "キーチェーンが鍵の使用を拒否しました",
   "Couldn’t open your saved login.": "保存されたログインを開けませんでした。",
-  "Follow system": "システムに従う"
+  "Follow system": "システムに従う",
+  "Playing from": "再生元",
+  "This phone": "このスマートフォン",
+  "Move song": "曲を移動"
 }

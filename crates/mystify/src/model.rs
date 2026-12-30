@@ -1560,6 +1560,8 @@ impl PlaylistRecs {
 
 #[derive(Default)]
 pub struct View {
+    #[cfg(any(target_os = "android", test))]
+    pub phone: phone::State,
     pub last_tray: Option<(String, bool)>,
     pub everyday: everyday::View,
     pub device_profiles: device_profiles::Monitor,

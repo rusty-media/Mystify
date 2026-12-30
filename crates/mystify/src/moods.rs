@@ -30,6 +30,10 @@ fn same(a: &Key, order: &Arc<Vec<usize>>, version: u64) -> bool {
 }
 
 impl Moods {
+    #[cfg(any(target_os = "android", test))]
+    pub fn choose(&mut self, word: Option<String>) {
+        self.chosen = word
+    }
     /// `None` when Spotify didn't answer.
     pub fn loaded(&mut self, tags: Option<HashMap<String, Vec<String>>>, last: bool) {
         self.loading &= !last;
@@ -109,14 +113,26 @@ impl Desk {
             None => (name.to_owned(), uri.to_owned()),
         }
     }
-    /// One line of chips, and all of them when asked for. Nothing until Spotify has named some.
-    pub fn mood_chips(&mut self, ui: &mut Ui, tracks: &[Track], order: &Arc<Vec<usize>>) {
+    /// The words to choose from as (word, its name, whether it is chosen), the chosen one first.
+    #[cfg(any(target_os = "android", test))]
+    pub fn moods(&mut self, tracks: &[Track], order: &Arc<Vec<usize>>) -> Vec<(String, String, bool)> {
+        self.ask_for_moods(tracks);
+        let words = self.v.moods.chips(tracks, order);
+        let chosen = self.v.moods.chosen.clone().filter(|_| !words.is_empty());
+        let others = words.iter().filter(|w| Some(*w) != chosen.as_ref()).map(|w| (w, false));
+        chosen.iter().map(|w| (w, true)).chain(others).map(|(w, on)| (w.clone(), capitalized(w), on)).collect()
+    }
+    fn ask_for_moods(&mut self, tracks: &[Track]) {
         if !self.v.rendering_old && !self.v.offline {
             let missing = self.v.moods.missing(tracks);
             if !missing.is_empty() {
                 self.jobs.tags(missing);
             }
         }
+    }
+    /// One line of chips, and all of them when asked for. Nothing until Spotify has named some.
+    pub fn mood_chips(&mut self, ui: &mut Ui, tracks: &[Track], order: &Arc<Vec<usize>>) {
+        self.ask_for_moods(tracks);
         let moods = &mut self.v.moods;
         let words = moods.chips(tracks, order);
         if words.is_empty() {

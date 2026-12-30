@@ -1504,5 +1504,8 @@
   "Try again and allow access, or sign in again.": "Inténtalo de nuevo y permite el acceso, o vuelve a iniciar sesión.",
   "The Keychain refused the key to it": "El Llavero ha denegado su clave",
   "Couldn’t open your saved login.": "No se pudo abrir tu sesión guardada.",
-  "Follow system": "Seguir al sistema"
+  "Follow system": "Seguir al sistema",
+  "Playing from": "Reproduciendo desde",
+  "This phone": "Este teléfono",
+  "Move song": "Mover canción"
 }

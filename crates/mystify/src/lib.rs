@@ -715,6 +715,25 @@ impl Mystify {
         });
     }
 }
+/// Whether this is the interface for phones.
+pub(crate) fn on_phone() -> bool {
+    #[cfg(any(target_os = "android", test))]
+    return phone::on();
+    #[cfg(not(any(target_os = "android", test)))]
+    false
+}
+/// `size` with a mouse, and what a finger needs on phones.
+pub(crate) fn finger(size: f32) -> f32 {
+    if on_phone() { size.max(48.) } else { size }
+}
+/// Text fields in `draw` are as high as a finger needs on phones.
+pub(crate) fn finger_fields<R>(ui: &mut Ui, draw: impl FnOnce(&mut Ui) -> R) -> R {
+    let before = ui.ctx.theme.control_height;
+    ui.ctx.theme.control_height = finger(before);
+    let r = draw(ui);
+    ui.ctx.theme.control_height = before;
+    r
+}
 impl Mystify {
     /// The chosen version of the interface. `None` before the first choice.
     fn skin(&self) -> Option<Skin> {
@@ -764,6 +783,10 @@ pub fn add_fonts(ctx: &mut Context) {
 
 impl App for Mystify {
     fn zoom(&self) -> f32 {
+        if on_phone() {
+            // Android already says how large a point is.
+            return 1.;
+        }
         if self.mini.active() { return 1.; }
         // Spotify's 100 % is about a step smaller than the glass layout's usual size.
         let usual = if self.skin() == Some(Skin::Spotify) { USUAL * 0.9 } else { USUAL };
@@ -944,6 +967,10 @@ impl App for Mystify {
         self.css
             .set_enabled(self.desk.as_ref().is_some_and(|d| d.extra.custom_css));
         self.css.poll();
+        #[cfg(any(target_os = "android", test))]
+        if on_phone() {
+            self.phone_start(ctx);
+        }
         css::apply_to_context(ctx, ACCENT);
         if let Some(w) = self.window.as_deref() {
             self.mini.observe(w);
@@ -1053,6 +1080,10 @@ impl App for Mystify {
         } else {
             if let Some(w) = self.window.as_deref() { self.mini.exit(w); }
             self.apply_skin(ctx);
+            #[cfg(any(target_os = "android", test))]
+            if on_phone() {
+                return self.phone_welcome(ctx);
+            }
             background(ctx, self.glow.unwrap(), 0x8056fa);
             self.login_screen(ctx)
         }

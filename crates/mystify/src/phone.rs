@@ -13,18 +13,58 @@ use crate::bridge::{Cover, Host, NowPlaying, PlayState};
 use crate::tray;
 use mystify_player::{Player, PlayerState};
 use rust_glass::winit::window::Window;
-use std::sync::atomic::AtomicI8;
+use std::sync::atomic::{AtomicBool, AtomicI8, Ordering};
 use std::sync::{mpsc, Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
-// The pages for phones, which come next, take their colors from here.
-#[allow(dead_code)]
 mod colors;
+mod find;
+mod kit;
+mod lists;
+mod more;
+mod options;
+mod playing;
+mod sheets;
+mod shell;
+mod welcome;
 #[cfg(test)]
 mod pictures;
 
+pub use shell::State;
+#[cfg(test)]
+pub(crate) use sheets::Sheet;
+
 static HOST: OnceLock<Arc<dyn Host>> = OnceLock::new();
 static UPKEEP: Upkeep = Upkeep::new();
+
+/// Whether the interface for phones is used.
+pub(crate) fn on() -> bool {
+    #[cfg(test)]
+    if FOR_TESTS.get() {
+        return true;
+    }
+    cfg!(target_os = "android")
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Lets tests draw the interface for phones on a computer.
+    pub(crate) static FOR_TESTS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The back gesture arrives on a thread of Android. The next frame acts on it.
+static BACK: AtomicBool = AtomicBool::new(false);
+
+fn take_back() -> bool {
+    BACK.swap(false, Ordering::AcqRel)
+}
+
+/// Goes to the home screen. The music goes on.
+fn leave() {
+    if let Some(Err(e)) = HOST.get().map(|host| host.move_to_back()) {
+        log::warn!("back gesture: {e}")
+    }
+}
 
 /// Tells the upkeep that something has happened, such as a new song.
 pub(crate) fn wake() {
@@ -75,7 +115,7 @@ mod start {
                 UPKEEP.run(|| lock(&kept).in_background())
             })
             .map_err(|e| e.to_string())?;
-        let options = rust_glass::Options { title: "Mystify".into(), min_size: crate::MIN_SIZE, ..Default::default() };
+        let options = rust_glass::Options { title: "Mystify".into(), min_size: (320., 320.), ..Default::default() };
         let result = rust_glass::run_android(android, options, Phone(app));
         drop(entered);
         rt.shutdown_timeout(Duration::from_millis(250));
@@ -209,9 +249,8 @@ mod start {
             self.pause()
         }
         fn back(&self) {
-            if let Err(e) = self.host.move_to_back() {
-                log::warn!("back gesture: {e}")
-            }
+            BACK.store(true, Ordering::Release);
+            tray::wake()
         }
     }
 }

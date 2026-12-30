@@ -1504,5 +1504,8 @@
   "Try again and allow access, or sign in again.": "फिर कोशिश करें और अनुमति दें, या दोबारा साइन इन करें।",
   "The Keychain refused the key to it": "Keychain ने उसकी कुंजी देने से मना किया",
   "Couldn’t open your saved login.": "आपका सहेजा गया लॉगिन नहीं खुल सका।",
-  "Follow system": "सिस्टम का अनुसरण करें"
+  "Follow system": "सिस्टम का अनुसरण करें",
+  "Playing from": "यहाँ से चल रहा है",
+  "This phone": "यह फ़ोन",
+  "Move song": "गाना खिसकाएँ"
 }

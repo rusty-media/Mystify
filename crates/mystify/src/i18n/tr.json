@@ -1504,5 +1504,8 @@
   "Try again and allow access, or sign in again.": "Yeniden dene ve erişime izin ver ya da tekrar oturum aç.",
   "The Keychain refused the key to it": "Anahtar Zinciri anahtarı vermedi",
   "Couldn’t open your saved login.": "Kayıtlı oturumun açılamadı.",
-  "Follow system": "Sistemi izle"
+  "Follow system": "Sistemi izle",
+  "Playing from": "Çalındığı yer",
+  "This phone": "Bu telefon",
+  "Move song": "Şarkıyı taşı"
 }

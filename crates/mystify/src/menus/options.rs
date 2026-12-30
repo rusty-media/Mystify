@@ -14,6 +14,15 @@ impl Desk {
     /// What is in a menu, with the items of extensions at its end.
     pub(super) fn entries(&mut self, m: &Menu, ctx: &Context) -> Vec<Entry> {
         let mut list = self.options(m, ctx);
+        if on_phone() {
+            // Files, own covers and choosing many songs need a computer.
+            list.retain(|e| {
+                !matches!(
+                    e.action,
+                    Some(Do::PickImportAudio | Do::ImportLocal(_) | Do::Export { .. } | Do::Cover(_) | Do::SelectTracks(_) | Do::Discover(_))
+                )
+            });
+        }
         let (uri, context) = match m {
             Song(t, src) => (&t.uri, src.as_ref().map_or("", |s| &s.0)),
             Artist { uri, .. } | Details(uri, ..) => (uri, ""),

@@ -1504,5 +1504,8 @@
   "Try again and allow access, or sign in again.": "Réessaie en autorisant l’accès, ou reconnecte-toi.",
   "The Keychain refused the key to it": "Le Trousseau a refusé d’en donner la clé",
   "Couldn’t open your saved login.": "Impossible d’ouvrir ta session enregistrée.",
-  "Follow system": "Suivre le système"
+  "Follow system": "Suivre le système",
+  "Playing from": "Lecture depuis",
+  "This phone": "Ce téléphone",
+  "Move song": "Déplacer le titre"
 }

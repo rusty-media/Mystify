@@ -17,6 +17,7 @@ mod moods;
 mod own_sections;
 mod gallery;
 mod own_themes;
+mod phone;
 mod save_menu;
 mod hidden_tracks;
 
@@ -321,6 +322,9 @@ async fn shuffle_style_menu_updates_queue_and_fits_smart_shuffle() {
 struct Demo(Desk, ImageId, (u32, u32));
 impl App for Demo {
     fn zoom(&self) -> f32 {
+        if on_phone() {
+            return 1.;
+        }
         // The window host leaves the layout as much room.
         let room = (self.2.0 as f32 / MIN_SIZE.0).min(self.2.1 as f32 / MIN_SIZE.1).max(0.5);
         (self.0.extra.percent() as f32 / 100.).min(room)

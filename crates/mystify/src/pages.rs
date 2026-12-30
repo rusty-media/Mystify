@@ -17,7 +17,7 @@ const TIGHT_HEAD: f32 = 112.;
 const ENTRY: f32 = 64.;
 /// Below this width a page gives its covers up to keep names readable.
 pub const TIGHT: f32 = 440.;
-const SEARCH_FILTERS: &[&str] = &[
+pub(crate) const SEARCH_FILTERS: &[&str] = &[
     "All",
     "Tracks",
     "Albums",
@@ -48,12 +48,12 @@ pub struct Head<'a> {
     pub own: bool,
     pub rows: Rows<'a>,
 }
-fn count(n: u64, one: &str, many: &str) -> String {
+pub(crate) fn count(n: u64, one: &str, many: &str) -> String {
     tf(if n == 1 { one } else { many }, &[("count", &format_count(n))])
 }
 
 impl<'a> Head<'a> {
-    fn of(p: &'a Page) -> Option<Self> {
+    pub(crate) fn of(p: &'a Page) -> Option<Self> {
         let long = |ms: u64| if ms < 60_000 { String::new() } else { format_duration_long(ms) };
         let (name, uri, tracks) = p.playback()?;
         let mut h = Head {
@@ -170,7 +170,7 @@ impl<'a> Head<'a> {
     }
 }
 /// "2026-12-22T19:00:00Z" as "December 22", or with its `year`. Nothing for a date that is not one.
-fn day(stamp: &str, year: bool) -> String {
+pub(crate) fn day(stamp: &str, year: bool) -> String {
     const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
     let mut parts = stamp.split('T').next().unwrap_or_default().split('-');
     let y = parts.next().unwrap_or_default();
@@ -204,7 +204,38 @@ fn fallback(c: &Card) -> Icon {
 }
 /// The one entry that is playing now: the last play of the song, or else of the list it comes
 /// from. An evening with one record leaves both in the history many times over.
-fn playing_now(items: &[RecentItem], song: &str, list: &str) -> Option<usize> {
+/// What a press on something in Recents plays or opens.
+pub(crate) fn recent_card(i: &RecentItem) -> Card {
+    let track = (i.kind == EntityKind::Track || i.uri.starts_with("spotify:track:")).then(|| Track {
+        uri: i.uri.clone(),
+        title: i.title.clone(),
+        artists: i.artists.clone(),
+        artist_names: i.subtitle.clone(),
+        album: None,
+        duration_ms: i.duration_ms,
+        art: i.art.clone(),
+        color: i.color,
+        playable: true,
+        explicit: false,
+        track_number: 0,
+        disc_number: 0,
+        playcount: None,
+        added_at: i.added_at.clone(),
+        added_by: None,
+        narration: None,
+    });
+    Card {
+        uri: i.uri.clone(),
+        kind: i.kind,
+        title: i.title.clone(),
+        subtitle: i.subtitle.clone(),
+        art: i.art.clone(),
+        color: i.color,
+        round: i.kind == EntityKind::Artist,
+        track,
+    }
+}
+pub(crate) fn playing_now(items: &[RecentItem], song: &str, list: &str) -> Option<usize> {
     let last = |uri: &str| items.iter().position(|i| !uri.is_empty() && (i.uri == uri || is_liked(&i.uri) && is_liked(uri)));
     last(song).or_else(|| last(list))
 }
@@ -886,7 +917,7 @@ impl Desk {
     }
 
     /// The collection loads at startup, but changing language or a playlist cover clears it.
-    fn liked_page(&mut self) -> Option<Arc<Page>> {
+    pub(crate) fn liked_page(&mut self) -> Option<Arc<Page>> {
         let route = Route::item(LIKED);
         self.ensure(&route);
         self.pages.get(&route).cloned()
@@ -1764,7 +1795,7 @@ impl Desk {
             }
         }
     }
-    fn episode_facts(&self, e: &podcast::Episode) -> String {
+    pub(crate) fn episode_facts(&self, e: &podcast::Episode) -> String {
         let video = if e.is_video { tr("plays as audio") } else { "" };
         [day(&e.release_date, true), format_duration_long(e.duration_ms), video.into()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(", ")
     }
@@ -2015,27 +2046,7 @@ impl Desk {
             ui.space(8.);
             let cells_h = if css::spotify() { 58. } else { ENTRY };
             for (n, b) in cells(ui, group.len(), cols, vec2(12., 8.), cells_h) {
-                let i = &group[n];
-                let round = i.kind == EntityKind::Artist;
-                let track = (i.kind == EntityKind::Track || i.uri.starts_with("spotify:track:")).then(|| Track {
-                    uri: i.uri.clone(),
-                    title: i.title.clone(),
-                    artists: i.artists.clone(),
-                    artist_names: i.subtitle.clone(),
-                    album: None,
-                    duration_ms: i.duration_ms,
-                    art: i.art.clone(),
-                    color: i.color,
-                    playable: true,
-                    explicit: false,
-                    track_number: 0,
-                    disc_number: 0,
-                    playcount: None,
-                    added_at: i.added_at.clone(),
-                    added_by: None,
-                    narration: None,
-                });
-                let c = Card { uri: i.uri.clone(), kind: i.kind, title: i.title.clone(), subtitle: i.subtitle.clone(), art: i.art.clone(), color: i.color, round, track };
+                let c = recent_card(&group[n]);
                 self.entry(ui, before + n, b, &c, now == Some(before + n))
             }
             before += group.len();
@@ -2359,7 +2370,7 @@ impl Desk {
     }
     /// The end of an endless list: loads the next page before the reader gets
     /// here, and shows progress or a way to try again.
-    fn search_more(&mut self, ui: &mut Ui, route: &Route, s: &SearchData, group: SearchGroup) {
+    pub(crate) fn search_more(&mut self, ui: &mut Ui, route: &Route, s: &SearchData, group: SearchGroup) {
         if !s.next.contains_key(&group) {
             return;
         }
@@ -2374,7 +2385,8 @@ impl Desk {
                 Weight::Medium,
                 MUTED,
             );
-            let b = sub(a, a.width() - 122., 13., 122., 38.);
+            let high = finger(38.);
+            let b = sub(a, a.width() - 122., (a.height() - high) * 0.5, 122., high);
             if pill(
                 ui,
                 ("search-retry", group),
@@ -2582,7 +2594,7 @@ impl Desk {
         near
     }
     /// Opens all cards of a shelf on their own page.
-    fn open_cards_page(&mut self, ctx: &mut Context, title: &str, subtitle: Option<&str>, cards: &[Card]) {
+    pub(crate) fn open_cards_page(&mut self, ctx: &mut Context, title: &str, subtitle: Option<&str>, cards: &[Card]) {
         self.v.card_seq = self.v.card_seq.wrapping_add(1);
         let route = Route::Cards(format!("cards-{}", self.v.card_seq));
         self.pages.insert(
@@ -3113,7 +3125,7 @@ impl Desk {
 
     // ----- opening and playing -----
 
-    fn choose(&mut self, ctx: &mut Context, c: &Card, autoplay: bool) {
+    pub(crate) fn choose(&mut self, ctx: &mut Context, c: &Card, autoplay: bool) {
         if mystify_core::dj::is_uri(&c.uri) {
             if autoplay {
                 self.play_route(ctx, Route::item(mystify_core::dj::URI));

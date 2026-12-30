@@ -1504,5 +1504,8 @@
   "Try again and allow access, or sign in again.": "Versuche es erneut und erlaube den Zugriff, oder melde dich neu an.",
   "The Keychain refused the key to it": "Der Schlüsselbund hat den Schlüssel dazu verweigert",
   "Couldn’t open your saved login.": "Deine gespeicherte Anmeldung konnte nicht geöffnet werden.",
-  "Follow system": "System folgen"
+  "Follow system": "System folgen",
+  "Playing from": "Wiedergabe aus",
+  "This phone": "Dieses Handy",
+  "Move song": "Titel verschieben"
 }

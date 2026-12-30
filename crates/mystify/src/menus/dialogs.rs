@@ -10,7 +10,7 @@ pub(super) fn sign_out_dialog(
     escape: bool,
 ) -> Option<bool> {
     let screen = ctx.screen;
-    let area = Rect::from_center_size(screen.center(), vec2(506., 200.));
+    let area = Rect::from_center_size(screen.center(), vec2(506f32.min(screen.width() - 24.), if on_phone() { 216. } else { 200. }));
     let layer = ctx.layer(Id::new("sign-out-scrim"), Order::Modal);
     ctx.interact(
         Id::new("sign-out-block"),
@@ -45,14 +45,10 @@ pub(super) fn sign_out_dialog(
                 Weight::Bold,
                 WHITE,
             );
-            center(
-                ui,
-                sub(a, 0., 39., a.width(), 24.),
-                tr("Playback will stop and you’ll be signed out on this device."),
-                14.,
-                Weight::Medium,
-                MUTED,
-            );
+            // One line, or two where the screen is narrow.
+            let detail = clamp(ui, tr("Playback will stop and you’ll be signed out on this device."), 14., Weight::Medium, a.width(), 2);
+            let at = vec2(a.center().x - detail.size.x * 0.5, a.top() + (51. - detail.size.y * 0.5).max(40.));
+            ui.painter().text(at, &detail, MUTED);
             let w = (a.width() - 12.) * 0.5;
             let cancel = rect(a.left(), a.bottom() - 54., w, 54.);
             let confirm = cancel.translate(vec2(w + 12., 0.));
@@ -88,7 +84,7 @@ pub(super) fn sign_out_dialog(
 
 fn buttons(ui: &mut Ui, a: Rect, ok: &str, close: &mut bool) -> bool {
     let w = button_width(ui, ok, 14., 32., 114.);
-    let b = rect(a.right() - w, a.bottom() - 39., w, 39.);
+    let b = rect(a.right() - w, a.bottom() - finger(39.), w, finger(39.));
     if pill(
         ui,
         "cancel",
@@ -120,7 +116,7 @@ pub(super) fn add_dialog(
     let body = tf("{song} · {playlist}", &[("song", &track.title), ("playlist", &item.name)]);
     para(ui, &ellipsize(&body, 96));
     if status == AddCheck::Checking {
-        let b = rect(a.right() - 114., a.bottom() - 39., 114., 39.);
+        let b = rect(a.right() - 114., a.bottom() - finger(39.), 114., finger(39.));
         if pill(ui, "cancel-check", b, tr("Cancel"), None, false) {
             *close = true;
         }
@@ -152,7 +148,7 @@ impl Desk {
                 _ => tr("Edit playlist"),
             },
         );
-        let r = ui.add(TextEdit::new(name).width(a.width()).hint(tr("Name")));
+        let r = finger_fields(ui, |ui| ui.add(TextEdit::new(name).width(a.width()).hint(tr("Name"))));
         if self.v.menu_focus {
             ui.ctx.set_focus(Some(r.id));
             self.v.menu_focus = false;
@@ -215,9 +211,9 @@ impl Desk {
         });
         let close_w = button_width(ui, tr("Close"), 14., 32., 88.);
         let mut x = a.right();
-        let by = a.bottom() - 39.;
+        let by = a.bottom() - finger(39.);
         x -= close_w;
-        if pill(ui, "close", rect(x, by, close_w, 39.), tr("Close"), None, buttons.is_empty()) {
+        if pill(ui, "close", rect(x, by, close_w, finger(39.)), tr("Close"), None, buttons.is_empty()) {
             *close = true
         }
         if let Some(run_id) = *run {
@@ -226,9 +222,9 @@ impl Desk {
                 x -= w + 8.;
                 let old_enabled = std::mem::replace(&mut ui.enabled, !btn.disabled);
                 let clicked = if btn.danger {
-                    outline(ui, ("modal-btn", &btn.id), rect(x, by + 2., w, 35.), &btn.label)
+                    outline(ui, ("modal-btn", &btn.id), rect(x, by + 2., w, finger(39.) - 4.), &btn.label)
                 } else {
-                    pill(ui, ("modal-btn", &btn.id), rect(x, by, w, 39.), &btn.label, None, btn.primary)
+                    pill(ui, ("modal-btn", &btn.id), rect(x, by, w, finger(39.)), &btn.label, None, btn.primary)
                 };
                 ui.enabled = old_enabled;
                 if clicked {
@@ -238,7 +234,7 @@ impl Desk {
         }
         let left_w = (x - a.left() - 10.).max(0.);
         if left_w > 30. {
-            text(ui, rect(a.left(), by, left_w, 39.), from, 12.5, Weight::Medium, FAINT);
+            text(ui, rect(a.left(), by, left_w, finger(39.)), from, 12.5, Weight::Medium, FAINT);
         }
     }
 
@@ -295,7 +291,7 @@ impl Desk {
         if icon(
             ui,
             "profile-edit-close",
-            sub(head_row, head_row.width() - 34., 0., 34., 34.),
+            sub(head_row, head_row.width() - finger(34.), 0., finger(34.), finger(34.)),
             Icon::Close,
             tr("Close"),
             false,
@@ -309,7 +305,7 @@ impl Desk {
         let bw = (body.width() - bx).max(120.);
         let input_rect = sub(body, bx, 8., bw, 46.);
         let r = ui.in_rect(("profile-edit-name", username.as_str()), input_rect, |ui| {
-            ui.add(TextEdit::new(name).width(bw).hint(tr("Name")))
+            finger_fields(ui, |ui| ui.add(TextEdit::new(name).width(bw).hint(tr("Name"))))
         });
         if self.v.menu_focus {
             ui.ctx.set_focus(Some(r.id));
@@ -320,7 +316,7 @@ impl Desk {
             && !*saving
             && !*close;
         let sw = 92.;
-        let save_rect = sub(body, bx + bw - sw, 66., sw, 36.);
+        let save_rect = sub(body, bx + bw - sw, 66., sw, finger(36.));
         let old = ui.enabled;
         ui.enabled = old && valid;
         let label = if *saving { tr("Saving…") } else { tr("Save") };
@@ -364,7 +360,7 @@ impl Desk {
         if icon(
             ui,
             "import-modal-close",
-            sub(head_row, head_row.width() - 34., 0., 34., 34.),
+            sub(head_row, head_row.width() - finger(34.), 0., finger(34.), finger(34.)),
             Icon::Close,
             tr("Close"),
             false,

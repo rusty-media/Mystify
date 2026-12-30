@@ -1504,5 +1504,8 @@
   "Try again and allow access, or sign in again.": "Повторите попытку и разрешите доступ или войдите заново.",
   "The Keychain refused the key to it": "«Связка ключей» не выдала ключ к нему",
   "Couldn’t open your saved login.": "Не удалось открыть сохранённый вход.",
-  "Follow system": "Как в системе"
+  "Follow system": "Как в системе",
+  "Playing from": "Играет из",
+  "This phone": "Этот телефон",
+  "Move song": "Переместить трек"
 }

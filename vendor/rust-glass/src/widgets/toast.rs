@@ -34,7 +34,7 @@ pub(crate) fn show_toasts(ctx: &mut Context) {
     }
     let layer = ctx.layer(Id::new("toasts"), Order::Toast);
     let now = ctx.time;
-    let mut y = 24.0;
+    let mut y = 24.0 + ctx.safe_area().top;
     let n = list.len();
     let mut shapes = Vec::new();
     let mut faces = Vec::new();

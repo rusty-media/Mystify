@@ -462,7 +462,7 @@ pub fn readable(name: &str) -> bool {
     let generated = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit();
     !(name.len() >= 20 && name.bytes().all(generated) && name.bytes().any(|b| b.is_ascii_digit()))
 }
-fn item_icon(i: &LibraryItem) -> Icon {
+pub(crate) fn item_icon(i: &LibraryItem) -> Icon {
     match i.kind {
         LibraryKind::LikedSongs => Icon::Heart,
         LibraryKind::Folder => Icon::Folder,
@@ -479,7 +479,7 @@ fn item_card(i: &LibraryItem) -> Card {
 }
 /// Whether an entry belongs under `kind`, an index into [`KINDS`]. Folders hold playlists, so
 /// they are under both.
-fn fits(i: &LibraryItem, kind: usize) -> bool {
+pub(crate) fn fits(i: &LibraryItem, kind: usize) -> bool {
     use LibraryKind::*;
     match kind {
         0 => matches!(i.kind, Playlist | LikedSongs | Folder),
@@ -572,6 +572,11 @@ impl Desk {
         let owner = self.v.playlist_owner.filter(|_| !whole && kind == Some(0));
         let downloaded = self.v.library_downloaded && !whole;
         self.sorted(whole as usize, &Route::library(), kind, owner, downloaded, q)
+    }
+    /// What is in the folder that `route` shows.
+    #[cfg(any(target_os = "android", test))]
+    pub fn folder_items(&mut self, route: &Route) -> Option<Arc<Vec<LibraryItem>>> {
+        self.sorted(2, route, None, None, false, String::new())
     }
     /// What the library is searched for. The field on top of the Spotify version leaves it alone.
     fn library_filter(&self) -> &str {

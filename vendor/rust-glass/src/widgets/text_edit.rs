@@ -495,7 +495,9 @@ impl Widget for TextEdit<'_> {
         }
         if show_clear {
             let c = vec2(r.rect.max.x - 19.0, r.rect.center().y);
-            let cr = Rect::from_center_size(c, vec2(20.0, 20.0));
+            // Fields as high as a finger needs also get a button of that size.
+            let side = if r.rect.height() >= 48.0 { 48.0 } else { 20.0 };
+            let cr = Rect::from_center_size(c, vec2(side, side));
             let x = ui.interact(id.with("clear"), cr, Sense::Click);
             if let Some(n) = ui.access(x.id, Role::Button, cr) {
                 n.label("Clear text");
@@ -513,7 +515,7 @@ impl Widget for TextEdit<'_> {
             }
             let (bg, fg) = (s.tertiary_color(), if s.darkness() > 0.5 { Color::BLACK } else { Color::WHITE });
             let mut p = ui.painter();
-            p.fill(cr.shrink(1.5), Corner::Capsule, bg);
+            p.fill(Rect::from_center_size(c, vec2(17.0, 17.0)), Corner::Capsule, bg);
             p.icon(c, 12.0, Icon::Close, fg);
         }
         if ui.ctx.theme.focus_ring && f > 0.01 {

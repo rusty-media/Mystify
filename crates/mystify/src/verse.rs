@@ -247,7 +247,8 @@ impl Desk {
         let button = |ctx: &mut Context, label: &str| (ctx.measure(label, 13., Weight::Semibold).x + 28.).max(68.);
         let (apply_w, reset_w) = (button(ui.ctx, tr("Apply")), button(ui.ctx, tr("Reset")));
         let pw = (apply_w + reset_w + 144.).max(316.).min(screen.width());
-        let ph = if global_offset != 0 { 166. } else { 146. };
+        let (step_h, input_h) = (finger(30.), finger(34.));
+        let ph = if global_offset != 0 { 102. } else { 82. } + step_h + input_h;
         let px = offset_btn.left().clamp(screen.left(), (screen.right() - pw).max(screen.left()));
         let py = (offset_btn.top() - ph - 8.).clamp(screen.top(), (screen.bottom() - ph).max(screen.top()));
         let popup_rect = rect(px, py, pw, ph);
@@ -294,17 +295,17 @@ impl Desk {
                 .enumerate()
                 {
                     let bx = i as f32 * (step_w + step_gap);
-                    if pill(ui, ("offset-step", i), sub(inner, bx, y, step_w, 30.), label, None, false) {
+                    if pill(ui, ("offset-step", i), sub(inner, bx, y, step_w, step_h), label, None, false) {
                         new_offset = Some((song_offset + delta).clamp(
                             -Extras::MAX_TRACK_OFFSET_MS,
                             Extras::MAX_TRACK_OFFSET_MS,
                         ));
                     }
                 }
-                y += 40.;
+                y += step_h + 10.;
                 let input_w = (w - reset_w - apply_w - 12.).max(60.);
-                let r = ui.in_rect("offset-input", sub(inner, 0., y, input_w, 34.), |ui| {
-                    ui.add(TextEdit::new(&mut self.v.collection_tools.lyrics.offset_input).hint("0.00").width(input_w))
+                let r = ui.in_rect("offset-input", sub(inner, 0., y, input_w, input_h), |ui| {
+                    finger_fields(ui, |ui| ui.add(TextEdit::new(&mut self.v.collection_tools.lyrics.offset_input).hint("0.00").width(input_w)))
                 });
                 if std::mem::take(&mut self.v.collection_tools.lyrics.offset_focus) {
                     ui.ctx.set_focus(Some(r.id));
@@ -312,12 +313,12 @@ impl Desk {
                 }
                 editing_now = r.focused;
                 let apply_enter = r.focused && ui.ctx.input.take_key(Key::Enter);
-                if pill(ui, "offset-apply", sub(inner, input_w + 6., y, apply_w, 34.), tr("Apply"), None, false) || apply_enter {
+                if pill(ui, "offset-apply", sub(inner, input_w + 6., y, apply_w, input_h), tr("Apply"), None, false) || apply_enter {
                     if let Some(parsed) = parse_offset_seconds(&self.v.collection_tools.lyrics.offset_input) {
                         new_offset = Some(parsed);
                     }
                 }
-                if pill(ui, "offset-reset-song", sub(inner, input_w + apply_w + 12., y, reset_w, 34.), tr("Reset"), None, false) {
+                if pill(ui, "offset-reset-song", sub(inner, input_w + apply_w + 12., y, reset_w, input_h), tr("Reset"), None, false) {
                     new_offset = Some(0);
                 }
             });
@@ -346,8 +347,9 @@ impl Desk {
         if search.song != song.uri {
             *search = collection_tools::LyricSearch { song: song.uri.clone(), ..Default::default() };
         }
-        let foot = rect(b.left(), b.bottom() + 2., b.width(), 36.);
-        let toggle = sub(foot, 0., 0., 34., 36.);
+        let foot = rect(b.left(), b.bottom() + 2., b.width(), finger(36.));
+        let (wide, high) = (finger(34.), foot.height());
+        let toggle = sub(foot, 0., 0., wide, high);
         if !search.open {
             if icon(ui, "find-lyrics", toggle, Icon::Search, tr("Find in lyrics"), false) {
                 search.open = true;
@@ -356,13 +358,13 @@ impl Desk {
                 ui.ctx.request_repaint();
             }
             if has_copyable_lyrics(l)
-                && icon(ui, "copy-lyrics", sub(foot, 34., 0., 34., 36.), Icon::Copy, tr("Copy full lyrics"), false)
+                && icon(ui, "copy-lyrics", sub(foot, wide, 0., wide, high), Icon::Copy, tr("Copy full lyrics"), false)
             {
                 ui.ctx.copy_text(format_lyrics_text(l));
                 ui.ctx.toast(Some(Icon::Check), tr("Copied lyrics"));
             }
             let song_offset = self.extra.track_offset(&song.uri);
-            let offset_btn = sub(foot, 68., 0., 34., 36.);
+            let offset_btn = sub(foot, 2. * wide, 0., wide, high);
             if synced && icon(ui, "lyric-offset", offset_btn, Icon::Clock, tr("Song lyric offset"), search.offset_open || song_offset != 0) {
                 search.offset_open ^= true;
                 search.offset_focus = search.offset_open;
@@ -381,10 +383,10 @@ impl Desk {
             ui.ctx.request_repaint();
             return false;
         }
-        let w = (foot.width() - 40.).clamp(1., 440.);
+        let w = (foot.width() - wide - 6.).clamp(1., 440.);
         let hint = tr("Find in lyrics");
-        let r = ui.in_rect("lyric-search", sub(foot, 40., 0., w, 36.), |ui| {
-            ui.add(TextEdit::new(&mut search.query).search().hint(hint).width(w))
+        let r = ui.in_rect("lyric-search", sub(foot, wide + 6., 0., w, high), |ui| {
+            finger_fields(ui, |ui| ui.add(TextEdit::new(&mut search.query).search().hint(hint).width(w)))
         });
         ui.ctx.access_label(r.id, hint);
         if std::mem::take(&mut search.focus) {
@@ -465,7 +467,7 @@ impl Desk {
         let mut pressed = false;
         for (label, w, flag, on) in chips {
             let w = w - tight * 2.;
-            if chip(ui, label, sub(a, x + 6., a.height() * 0.5 - 12., w, 24.), label, *flag == on) {
+            if chip(ui, label, sub(a, x + 6., (a.height() - finger(24.)) * 0.5, w, finger(24.)), label, *flag == on) {
                 *flag ^= true;
                 pressed = true
             }
@@ -512,7 +514,7 @@ impl Desk {
                 && pill(
                     ui,
                     "retry",
-                    Rect::from_center_size(a.center() + vec2(0., 54.), vec2(112., 36.)),
+                    Rect::from_center_size(a.center() + vec2(0., 54.), vec2(112., finger(36.))),
                     tr("Retry"),
                     Some(Icon::Repeat),
                     false,
@@ -549,7 +551,7 @@ impl Desk {
             TextAlign::Left
         });
         let (furigana, latin) = readings::wanted(l.lines.iter().map(|l| l.words.as_str()));
-        let b = rect(a.center().x - width * 0.5, a.top(), width, (a.height() - 40.).max(1.));
+        let b = rect(a.center().x - width * 0.5, a.top(), width, (a.height() - finger(36.) - 4.).max(1.));
         if !l.lines.is_empty() && self.find_lyrics(ui, b, song, l, synced) { return; }
         let done = ui.in_rect(("verse", &song.uri, big), b, |ui| {
             let offset = self.extra.effective_lyric_offset(&song.uri);
@@ -768,7 +770,9 @@ impl Desk {
         }
         let foot = &self.v.collection_tools.lyrics;
         if (furigana || latin) && !foot.open {
-            self.verse_foot(ui, rect(b.left() + 102., b.bottom() + 6., (width - 102.).max(1.), 26.), l, flat)
+            let tools = 3. * finger(34.);
+            let y = b.bottom() + finger(36.) * 0.5 - 12.;
+            self.verse_foot(ui, rect(b.left() + tools, y, (width - tools).max(1.), 26.), l, flat)
         }
     }
 }
