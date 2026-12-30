@@ -55,20 +55,18 @@ fn daytime(hour: usize, start: usize, end: usize) -> bool {
     }
 }
 
-#[cfg(windows)]
-fn windows_light() -> Option<bool> {
-    let key = windows_registry::CURRENT_USER
-        .open(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize")
-        .ok()?;
-    Some(key.get_u32("AppsUseLightTheme").ok()? != 0)
-}
+/// Seconds between two looks at the clock or the system.
+const THEME_CHECK: u64 = 20;
 
 impl ThemeRule {
     fn current(&self) -> Option<&str> {
+        self.pick(system_theme::light)
+    }
+
+    fn pick(&self, system_light: impl Fn() -> Option<bool>) -> Option<&str> {
         let day = match self.mode {
             1 => daytime(listening::local_hour() as usize, self.start, self.end),
-            #[cfg(windows)]
-            2 => windows_light()?,
+            2 => system_light()?,
             _ => return None,
         };
         let id = if day { &self.day } else { &self.night };
@@ -174,11 +172,16 @@ impl Desk {
             };
             ctx.toast(Some(Icon::VolumeX), message);
         }
+        if self.extra.everyday.theme.mode == 2 && system_theme::changed() {
+            // The new setting can be readable a moment after the news of it.
+            self.v.everyday.theme_checked = Instant::now().checked_sub(Duration::from_secs(THEME_CHECK - 1));
+            ctx.request_repaint_after(Duration::from_secs(1));
+        }
         if self
             .v
             .everyday
             .theme_checked
-            .is_none_or(|at| at.elapsed() >= Duration::from_secs(20))
+            .is_none_or(|at| at.elapsed() >= Duration::from_secs(THEME_CHECK))
         {
             self.v.everyday.theme_checked = Some(Instant::now());
             let new = self.extra.everyday.theme.current();
@@ -189,7 +192,7 @@ impl Desk {
             }
         }
         if self.extra.everyday.theme.mode != 0 {
-            ctx.request_repaint_after(Duration::from_secs(20));
+            ctx.request_repaint_after(Duration::from_secs(THEME_CHECK));
         }
     }
     pub fn effective_theme(&self) -> &str {
@@ -421,13 +424,14 @@ impl Desk {
             tr("Choose a preset for day and night"),
             |this, ui| {
                 let mut rule = this.extra.everyday.theme.clone();
-                let modes = [tr("Manual"), tr("Schedule"), tr("Follow Windows")];
+                let system = if cfg!(windows) { tr("Follow Windows") } else { tr("Follow system") };
+                let modes = [tr("Manual"), tr("Schedule"), system];
                 let mut changed = this.preference_picker(
                     ui,
                     "automatic",
                     tr("Change themes"),
                     &mut rule.mode,
-                    &modes[..if cfg!(windows) { 3 } else { 2 }],
+                    &modes[..if system_theme::KNOWN { 3 } else { 2 }],
                 );
                 if rule.mode != 0 {
                     let names: Vec<_> = themes::PRESETS.iter().map(|p| p.name).collect();
@@ -546,6 +550,14 @@ mod tests {
         assert!(daytime(23, 22, 6));
         assert!(!daytime(6, 22, 6));
         assert!(!daytime(7, 7, 7));
+    }
+    #[test]
+    fn the_system_chooses_between_day_and_night() {
+        let rule = ThemeRule { mode: 2, ..Default::default() };
+        assert_eq!(rule.pick(|| Some(true)), Some("nord"));
+        assert_eq!(rule.pick(|| Some(false)), Some("midnight"));
+        assert_eq!(rule.pick(|| None), None, "without an answer the chosen theme stays");
+        assert_eq!(ThemeRule::default().pick(|| Some(true)), None);
     }
     #[test]
     fn sleep_timer_only_attenuates_the_final_minute() {
