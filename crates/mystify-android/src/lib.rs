@@ -2,6 +2,7 @@
 //! shell in `android/`. Everything but `android` also builds on the desktop, so it can be tested there.
 
 pub mod bridge;
+pub mod trial;
 #[cfg(feature = "tone")]
 pub mod tone;
 

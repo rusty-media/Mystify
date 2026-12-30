@@ -2117,6 +2117,8 @@ dependencies = [
  "cpal",
  "jni",
  "log",
+ "mystify-core",
+ "rust-glass",
 ]
 
 [[package]]

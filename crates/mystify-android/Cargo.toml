@@ -15,6 +15,7 @@ tone = ["dep:cpal"]
 
 [dependencies]
 log = "0.4"
+rust-glass = { path = "../../vendor/rust-glass" }
 cpal = { version = "0.18", optional = true }
 
 [target.'cfg(target_os = "android")'.dependencies]
@@ -22,3 +23,4 @@ cpal = { version = "0.18", optional = true }
 android-activity = { version = "0.6", features = ["game-activity"] }
 android_logger = "0.15"
 jni = "0.22"
+mystify-core = { path = "../mystify-core" }

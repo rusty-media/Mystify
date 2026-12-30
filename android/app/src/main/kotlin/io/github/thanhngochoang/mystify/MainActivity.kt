@@ -6,6 +6,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -14,6 +15,7 @@ import android.os.Looper
 import android.os.Process
 import android.util.Log
 import androidx.activity.OnBackPressedCallback
+import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.Keep
@@ -47,7 +49,9 @@ class MainActivity : GameActivity() {
     private val main = Handler(Looper.getMainLooper())
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        enableEdgeToEdge()
+        // The interface is dark whatever the phone is set to, so the icons of the bars are light.
+        val bars = SystemBarStyle.dark(Color.TRANSPARENT)
+        enableEdgeToEdge(bars, bars)
         super.onCreate(null) // nothing to restore: Rust keeps its own state
         if (created) {
             // Only if a new launch beat the end of the old process. There is no second event loop.
@@ -57,6 +61,7 @@ class MainActivity : GameActivity() {
             return
         }
         created = true
+        alive = true
 
         onBackPressedDispatcher.addCallback(
             this,
@@ -72,13 +77,20 @@ class MainActivity : GameActivity() {
     }
 
     override fun onDestroy() {
-        super.onDestroy()
-        if (isChangingConfigurations) return // not expected: see the class comment
         Log.i(TAG, "activity destroyed: stop and end the process")
+        alive = false
         Native.stop()
         PlayerModel.clear()
+        // Before the process ends, or Android starts the service again by itself.
         stopService(Intent(this, PlaybackService::class.java))
-        main.postDelayed({ Process.killProcess(Process.myPid()) }, PlaybackService.SAVE_TIME_MS)
+        // GameActivity waits in super.onDestroy for android_main to return, and winit never tells
+        // the event loop to. So this thread would stand still, and another one has to end the
+        // process. Rust gets a moment to save before that.
+        Thread {
+            Thread.sleep(PlaybackService.SAVE_TIME_MS)
+            Process.killProcess(Process.myPid())
+        }.start()
+        super.onDestroy()
     }
 
     // ---- Called from Rust (any thread) ----
@@ -138,11 +150,14 @@ class MainActivity : GameActivity() {
         main.post { moveTaskToBack(true) }
     }
 
-    private companion object {
-        const val TAG = "MystifyActivity"
+    companion object {
+        private const val TAG = "MystifyActivity"
 
         /** Set once per process. See the class comment. */
-        @Volatile
-        var created = false
+        private var created = false
+
+        /** Whether there is an activity now. Main thread only. */
+        var alive = false
+            private set
     }
 }

@@ -37,7 +37,7 @@ class RustPlayer(looper: Looper) : SimpleBasePlayer(looper) {
         items += current(now)
         if (now.canNext) items += placeholder("after")
 
-        val playing = now.isPlaying || now.state == PlayState.BUFFERING
+        val playing = now.wantsToPlay
         return State.Builder()
             .setAvailableCommands(Player.Commands.Builder().addAll(*commandIds(now).toIntArray()).build())
             .setPlaybackState(if (now.state == PlayState.BUFFERING) Player.STATE_BUFFERING else Player.STATE_READY)

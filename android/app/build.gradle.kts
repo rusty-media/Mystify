@@ -186,8 +186,12 @@ androidComponents {
 
         val cargo = tasks.register<CargoNdk>("cargoNdk$name") {
             release.set(isRelease)
-            // arm64 is the phone. x86_64 is only for the emulator, so a release has none.
-            abis.set(if (isRelease) listOf("arm64-v8a") else listOf("arm64-v8a", "x86_64"))
+            // arm64 is the phone. x86_64 is only for emulators on such computers, so a release has none.
+            // -Pmystify.abi=arm64-v8a builds just that one, which takes half the time.
+            abis.set(
+                if (isRelease) listOf("arm64-v8a")
+                else providers.gradleProperty("mystify.abi").orNull?.split(",") ?: listOf("arm64-v8a", "x86_64"),
+            )
             // The test tone is for debug builds only: -Pmystify.tone=true.
             features.set(if (!isRelease && providers.gradleProperty("mystify.tone").orNull == "true") listOf("tone") else emptyList())
             jobs.set(providers.gradleProperty("mystify.cargoJobs"))

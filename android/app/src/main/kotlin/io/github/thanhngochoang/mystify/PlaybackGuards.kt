@@ -8,7 +8,6 @@ import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.net.wifi.WifiManager
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
@@ -34,10 +33,11 @@ class PlaybackGuards(context: Context) {
         setReferenceCounted(false)
     }
 
-    // The high-performance mode is deprecated from Android 12; low latency is its successor.
+    // The low latency mode only works with the screen on, so it is no use here. Android 14 treats
+    // the high-performance mode as that one, and older versions still keep Wi-Fi awake with it.
     @Suppress("DEPRECATION")
     private val wifiLock = wifi.createWifiLock(
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) WifiManager.WIFI_MODE_FULL_LOW_LATENCY else WifiManager.WIFI_MODE_FULL_HIGH_PERF,
+        WifiManager.WIFI_MODE_FULL_HIGH_PERF,
         "Mystify:playback",
     ).apply { setReferenceCounted(false) }
 
@@ -64,7 +64,7 @@ class PlaybackGuards(context: Context) {
 
     /** Call on every state Rust publishes. */
     fun update(now: NowPlaying?) {
-        val nowPlaying = now?.isPlaying == true
+        val nowPlaying = now?.wantsToPlay == true
         if (nowPlaying == playing) return
         playing = nowPlaying
         if (playing) {

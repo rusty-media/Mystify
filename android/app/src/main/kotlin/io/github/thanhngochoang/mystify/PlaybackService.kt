@@ -51,7 +51,8 @@ class PlaybackService : MediaSessionService() {
             this, 0, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        session = MediaSession.Builder(this, rustPlayer).setId("mystify").setSessionActivity(open).build()
+        val session = MediaSession.Builder(this, rustPlayer).setId("mystify").setSessionActivity(open).build()
+        this.session = session
         setListener(object : Listener {
             // Android 12+ refuses a foreground service started from the background. That is not
             // fatal: the music goes on, only the promotion and the notification are missing.
@@ -59,6 +60,9 @@ class PlaybackService : MediaSessionService() {
                 Log.w(TAG, "foreground service not allowed from the background; playing without a notification")
             }
         })
+        // Media3 adds a session by itself only when a controller asks for it. Nobody does here, and
+        // without this there is no notification and no foreground service: Android would end the app.
+        addSession(session)
         PlayerModel.addListener(onModel)
         onModel()
     }
@@ -71,8 +75,13 @@ class PlaybackService : MediaSessionService() {
         return START_NOT_STICKY
     }
 
-    /** Swiping the app away from the recent apps stops the music, the service and the process. */
+    /**
+     * Swiping the app away from the recent apps stops the music, the service and the process. The
+     * end of the activity does that, so this is for a service without one. With one it may be old
+     * news: what Android could not deliver before the process ended comes with the next start.
+     */
     override fun onTaskRemoved(rootIntent: Intent?) {
+        if (MainActivity.alive) return
         Log.i(TAG, "task removed: stop")
         stopEverything()
     }

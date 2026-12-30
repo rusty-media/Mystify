@@ -23,6 +23,9 @@ class NowPlaying(
     val isIdle get() = state == PlayState.IDLE
     val isPlaying get() = state == PlayState.PLAYING
 
+    /** Playing, or about to. The time between two songs counts, or the phone would fall asleep in it. */
+    val wantsToPlay get() = isPlaying || state == PlayState.BUFFERING
+
     /** The same song, whatever else changed. Rust sends no track id. */
     val identity get() = "$title\u0000$artist\u0000$album"
 }
