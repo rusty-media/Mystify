@@ -17,6 +17,10 @@ use std::sync::atomic::AtomicI8;
 use std::sync::{mpsc, Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
+// The pages for phones, which come next, take their colors from here.
+#[allow(dead_code)]
+mod colors;
+
 static HOST: OnceLock<Arc<dyn Host>> = OnceLock::new();
 static UPKEEP: Upkeep = Upkeep::new();
 
