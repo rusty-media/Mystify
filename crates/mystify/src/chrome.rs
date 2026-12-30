@@ -31,6 +31,12 @@ extern "system" {
     ) -> i32;
 }
 
+/// Puts the window into the Dock without showing it first.
+#[cfg(target_os = "macos")]
+pub fn show_minimized(w: &Window) {
+    w.set_minimized(true);
+}
+
 #[cfg(windows)]
 pub fn show_minimized(w: &Window) {
     if let Ok(handle) = w.window_handle() {

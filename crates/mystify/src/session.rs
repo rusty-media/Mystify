@@ -493,7 +493,7 @@ impl Desk {
 
     pub(crate) fn from_preloaded(p: PreloadedDesk) -> Self {
         let mut d = Self {
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "macos"))]
             startup: None,
             #[cfg(windows)]
             setup_child: None,

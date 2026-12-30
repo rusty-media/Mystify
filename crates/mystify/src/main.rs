@@ -1,6 +1,6 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 mod artist_modal;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 mod autostart;
 mod casting;
 mod upnp_cast;
@@ -112,7 +112,7 @@ enum Auth {
     Approved(login::StoredSession),
 }
 struct Mystify {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     start_minimized: bool,
     window: Option<Arc<Window>>,
     auth: Auth,
@@ -792,13 +792,13 @@ impl App for Mystify {
             d.v.last_tray = None;
         }
         self.apply_startup_placement(&w, &monitors);
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         if self.start_minimized {
             chrome::show_minimized(&w);
         } else if self.stored_window.is_some_and(|b| b.maximized) {
             w.set_maximized(true);
         }
-        #[cfg(not(windows))]
+        #[cfg(not(any(windows, target_os = "macos")))]
         if self.stored_window.is_some_and(|b| b.maximized) {
             w.set_maximized(true);
         }
@@ -1056,16 +1056,16 @@ fn run_app() -> Result<(), String> {
         .any(|arg| arg.to_str() == Some("--replace-instance"));
     #[cfg(windows)]
     mystify_core::time_zone::set_platform_lookup(native::time_zone);
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     let startup = autostart::Mode::from_arg(
         std::env::args_os()
             .nth(1)
             .as_deref()
             .and_then(std::ffi::OsStr::to_str),
     );
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     let background = startup != autostart::Mode::Off;
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "macos")))]
     let background = false;
     let instance = match instance::acquire(handoff, background) {
         instance::Start::First(guard) => guard,
@@ -1157,7 +1157,7 @@ fn run_app() -> Result<(), String> {
         )
     };
     let app = Mystify {
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         start_minimized: startup == autostart::Mode::Minimized,
         window: None,
         auth,
@@ -1184,7 +1184,7 @@ fn run_app() -> Result<(), String> {
     };
     let result = run(
         Options {
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "macos"))]
             visible: !app.start_minimized,
             title: tr("Mystify").into(),
             app_id: "mystify".into(),
@@ -1246,7 +1246,7 @@ fn main() {
 }
 
 struct Desk {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     startup: Option<(Instant, autostart::Mode)>,
     #[cfg(windows)]
     setup_child: Option<std::process::Child>,
