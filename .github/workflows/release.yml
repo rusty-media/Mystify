@@ -1,4 +1,4 @@
-# Makes the Windows installer and the disk image for macOS, and publishes them as a GitHub release.
+# Makes the Windows installer, the disk image for macOS and the APK for Android, and publishes them as a GitHub release.
 # It only runs when someone starts it by hand on main, with a version that is not out yet.
 name: Release
 
@@ -38,6 +38,16 @@ jobs:
           fi
           if [ -n "$(git ls-remote origin "refs/tags/$TAG")" ]; then
             echo "::error::$TAG is out already. Raise the version in Cargo.toml first."
+            exit 1
+          fi
+      # Without the key no phone installs the APK. Better to know now than after half an hour.
+      - name: Is the key for Android there?
+        env:
+          KEYSTORE: ${{ secrets.MYSTIFY_ANDROID_KEYSTORE_BASE64 }}
+          PASSWORD: ${{ secrets.MYSTIFY_ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE" ] || [ -z "$PASSWORD" ]; then
+            echo "::error::The secrets with the Android signing key are missing. README.md says how to set them."
             exit 1
           fi
 
@@ -90,8 +100,66 @@ jobs:
           path: dist/macos/
           if-no-files-found: error
 
+  android:
+    needs: check
+    runs-on: ubuntu-24.04
+    env:
+      # The one in android/app/build.gradle.kts.
+      NDK_VERSION: 28.2.13676358
+    steps:
+      - uses: actions/checkout@v4
+      # rquickjs has no ready-made bindings for Android and makes them with libclang.
+      - name: Linux libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libclang-dev
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+          cache: gradle
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          env-vars: CARGO CC CFLAGS CXX CMAKE RUST NDK_VERSION
+      - name: NDK
+        run: |
+          if [ ! -d "$ANDROID_HOME/ndk/$NDK_VERSION" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK_VERSION" > /dev/null || true
+          fi
+          test -d "$ANDROID_HOME/ndk/$NDK_VERSION"
+      - name: cargo-ndk
+        run: command -v cargo-ndk || cargo install cargo-ndk --version 4.1.2 --locked
+      - name: Signing key
+        env:
+          KEYSTORE: ${{ secrets.MYSTIFY_ANDROID_KEYSTORE_BASE64 }}
+        run: (umask 077 && printf %s "$KEYSTORE" | base64 --decode > "$RUNNER_TEMP/mystify-release.jks")
+      - name: Build and test
+        working-directory: android
+        env:
+          # The same as for Windows
+          MYSTIFY_RELEASES_API: ${{ vars.RELEASES_API || format('https://api.github.com/repos/{0}/releases/latest', github.repository) }}
+          MYSTIFY_ANDROID_KEYSTORE: ${{ runner.temp }}/mystify-release.jks
+          MYSTIFY_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.MYSTIFY_ANDROID_KEYSTORE_PASSWORD }}
+        # No daemon, so that nothing keeps the password after this step.
+        run: ./gradlew --no-daemon assembleRelease testDebugUnitTest lintRelease -Pmystify.abi=arm64-v8a --console=plain
+      - name: Remove the key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/mystify-release.jks"
+      - name: Package
+        env:
+          MYSTIFY_ANDROID_CERT: ${{ vars.ANDROID_CERT }}
+        run: ./scripts/package-android.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android
+          path: dist/android/
+          if-no-files-found: error
+
   publish:
-    needs: [check, windows, macos]
+    needs: [check, windows, macos, android]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -103,7 +171,7 @@ jobs:
       - name: Join the downloads and their checksums
         run: |
           mkdir files
-          for system in windows macos; do
+          for system in windows macos android; do
             (cd "parts/$system" && sha256sum -c SHA256SUMS.txt)
             cat "parts/$system/SHA256SUMS.txt" >> files/SHA256SUMS.txt
             rm "parts/$system/SHA256SUMS.txt"

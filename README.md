@@ -40,6 +40,7 @@ Everything you expect from a daily music player lives in one native window: your
    Get-FileHash -Algorithm SHA256 -LiteralPath '.\Mystify-0.9.10-Setup.exe'
    ```
    On a **Mac with Apple silicon** (macOS 12 or newer), download **`Mystify-*-macos-arm64.dmg`** from [the releases of this repository](https://github.com/thanhngochoang/Mystify/releases/latest), open it and drag Mystify into Applications. The app is not notarized by Apple, so macOS blocks it the first time: open **System Settings → Privacy & Security** and choose **Open Anyway**. After an update, macOS may ask again whether Mystify may use the Keychain, where the key to your login is.
+   On a **phone with Android 10 or newer**, download **`Mystify-*-android-arm64.apk`** from the same releases and open it. Android asks once whether your browser may install apps. Mystify says on Home when a new version is out; install that one over it.
 3. Launch Mystify, sign in with your Spotify account, and pick **This computer** in **Devices** to play audio natively. *(Features like Lossless/FLAC audio require a compatible Spotify Premium plan.)*
 
 > **Support development:** Mystify is free and open-source, and every feature stays free for everyone. If you use Mystify daily and want to help support development, you can sponsor on GitHub or leave a voluntary tip on Ko-fi:
@@ -226,7 +227,7 @@ cargo test --locked --manifest-path vendor/rust-glass/Cargo.toml
 ### Android
 
 > [!NOTE]
-> The Android version is still being built, and releases do not have it yet. The key below is for its releases.
+> No release has the Android version yet. The next one does, once the owner has made the key below and given it to GitHub.
 
 <details>
 <summary><b>Make the signing key</b></summary>
@@ -276,7 +277,7 @@ keytool -list -keystore "$MYSTIFY_ANDROID_KEYSTORE" -storepass:env MYSTIFY_ANDRO
 
 **4. Keep a copy** of `mystify-release-keystore.jks` somewhere other than this computer, such as an attachment in your password manager. Write the fingerprint next to it.
 
-**5. Give it to GitHub**, when releases are to have the Android version. Secrets can be replaced there but not read again, so they are no copy. Use the repository that makes the releases:
+**5. Give it to GitHub.** The `Release` workflow stops without it. Secrets can be replaced there but not read again, so they are no copy. Use the repository that makes the releases:
 
 ```bash
 base64 -i "$MYSTIFY_ANDROID_KEYSTORE" | gh secret set MYSTIFY_ANDROID_KEYSTORE_BASE64 -R thanhngochoang/Mystify
@@ -284,6 +285,12 @@ base64 -i "$MYSTIFY_ANDROID_KEYSTORE" | gh secret set MYSTIFY_ANDROID_KEYSTORE_B
 
 ```bash
 printf %s "$MYSTIFY_ANDROID_KEYSTORE_PASSWORD" | gh secret set MYSTIFY_ANDROID_KEYSTORE_PASSWORD -R thanhngochoang/Mystify
+```
+
+So that no release is ever signed with another key by mistake, tell the workflow the fingerprint of step 3, the line after `SHA256`. It is not a secret:
+
+```bash
+gh variable set ANDROID_CERT -R thanhngochoang/Mystify
 ```
 
 Never commit the file or the password, and never send them in a chat or an issue.
@@ -299,7 +306,9 @@ Requires the Android SDK with NDK 28.2.13676358, a JDK, `cargo install cargo-ndk
 cd android && ./gradlew assembleRelease
 ```
 
-The APK is in `android/app/build/outputs/apk/release`. Without the two variables above it is called `app-release-unsigned.apk`, and phones refuse to install it.
+The APK is in `android/app/build/outputs/apk/release`. Without the two variables above it is called `app-release-unsigned.apk`, and phones refuse to install it. With them, `scripts/package-android.sh` checks the signature and puts the APK with its name for a release and its checksum into `dist/android`.
+
+A phone that has a build with another key, such as one from Android Studio or `assembleDebug`, has to uninstall it before it takes a release. That also removes the sign-in and the downloads.
 
 </details>
 
