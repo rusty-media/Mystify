@@ -47,8 +47,10 @@ android {
         release {
             // Without the key the APK comes out unsigned, and no phone installs it.
             signingConfig = releaseKey
-            // The JNI names in Rust are fixed strings, which shrinking would rename. The app is small.
-            isMinifyEnabled = false
+            // Most of the libraries is never used: without this they are 11 MB of the APK.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }
 
@@ -59,8 +61,9 @@ android {
 
     packaging {
         jniLibs {
-            // Stored uncompressed and 16 KB aligned, which Android 15+ on 16 KB devices needs.
-            useLegacyPackaging = false
+            // Compressed: people download the APK itself, and this takes a third off. Android
+            // unpacks the library when it installs, so it takes more room there.
+            useLegacyPackaging = true
         }
     }
 
