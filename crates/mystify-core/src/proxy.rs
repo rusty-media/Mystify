@@ -145,9 +145,21 @@ fn load(path: &Path) -> ProxySettings {
     if matches!(path.try_exists(), Ok(false)) {
         return ProxySettings::default();
     }
-    // There was a choice, and nobody knows which. Without a host this one leads nowhere.
-    let unknown = ProxySettings { mode: ProxyMode::Http, ..Default::default() };
-    read_private(path).map_or(unknown, |(settings, _)| settings)
+    read_private(path).map_or_else(|_| unknown(), |(settings, _)| settings)
+}
+
+/// There was a choice, and nobody knows which. Without a host this one leads nowhere.
+fn unknown() -> ProxySettings {
+    ProxySettings { mode: ProxyMode::Http, ..Default::default() }
+}
+
+/// Reads the saved choice again if it could not be opened before.
+#[cfg(target_os = "macos")]
+pub(crate) fn reopen() {
+    let mut current = CURRENT.write().unwrap_or_else(|e| e.into_inner());
+    if *current == unknown() {
+        *current = load(&path());
+    }
 }
 
 /// The settings that new HTTP clients get.
