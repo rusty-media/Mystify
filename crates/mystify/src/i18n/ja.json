@@ -921,6 +921,7 @@
  "The songs you like in a round are listed here.": "このラウンドで気に入った曲がここに表示されます。",
  "The window becomes glass over your desktop. Screenshots and screen sharing leave Mystify out while this is on.": "ウィンドウがデスクトップの上のガラスになります。オンの間、Mystify はスクリーンショットや画面共有に映りません。",
  "The window becomes glass over your desktop. Your desktop’s own settings decide whether it is blurred.": "ウィンドウがデスクトップの上のガラスになります。ぼかすかどうかはデスクトップ側の設定で決まります。",
+ "The window becomes glass over your desktop, which macOS blurs.": "ウィンドウがデスクトップに重なるガラスになり、背後はmacOSがぼかします。",
  "Theme": "テーマ",
  "Theme added": "テーマを追加しました",
  "Theme name": "テーマ名",

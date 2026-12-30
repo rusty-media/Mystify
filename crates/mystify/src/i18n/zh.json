@@ -921,6 +921,7 @@
  "The songs you like in a round are listed here.": "你在本轮中喜欢的歌曲会列在这里。",
  "The window becomes glass over your desktop. Screenshots and screen sharing leave Mystify out while this is on.": "窗口会变成桌面上的一层玻璃。开启后，截图和屏幕共享中不会出现 Mystify。",
  "The window becomes glass over your desktop. Your desktop’s own settings decide whether it is blurred.": "窗口会变成桌面上的一层玻璃。桌面是否模糊由你的桌面设置决定。",
+ "The window becomes glass over your desktop, which macOS blurs.": "窗口变成桌面上的一层玻璃，由 macOS 对桌面进行模糊处理。",
  "Theme": "主题",
  "Theme added": "已添加主题",
  "Theme name": "主题名称",

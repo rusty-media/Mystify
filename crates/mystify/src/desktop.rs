@@ -1,7 +1,7 @@
 //! The desktop as the background: the window becomes one sheet of glass over what is behind it.
 //! Windows can leave the window out of a picture of the desktop, which the glass then bends. On
-//! Linux the window itself lets the desktop through, and the compositor blurs it if it blurs
-//! what is behind windows.
+//! macOS and Linux the window itself lets the desktop through. macOS blurs it, and a compositor on
+//! Linux does if it blurs what is behind windows.
 use super::*;
 use std::sync::atomic::{AtomicU64, Ordering};
 #[cfg(windows)]
@@ -73,7 +73,11 @@ impl Desktop {
         }
         ctx.clear_color.a = 0.;
         let s = ctx.screen;
-        let dim = want.dim.min(MAX_DIM) as f32 / 100.;
+        let mut dim = want.dim.min(MAX_DIM) as f32 / 100.;
+        if cfg!(target_os = "macos") {
+            // Where there is nothing at all, a click would go to the window behind this one.
+            dim = dim.max(0.02);
+        }
         ctx.background().fill(s, 0., css::active().bg_top.unwrap_or(Color::hex(0x080714)).fade(dim));
         true
     }
@@ -237,6 +241,8 @@ impl Desk {
         }
         settings::setting_hint(ui, tr(if cfg!(windows) {
             "The window becomes glass over your desktop. Screenshots and screen sharing leave Mystify out while this is on."
+        } else if cfg!(target_os = "macos") {
+            "The window becomes glass over your desktop, which macOS blurs."
         } else {
             "The window becomes glass over your desktop. Your desktop’s own settings decide whether it is blurred."
         }));
@@ -245,7 +251,7 @@ impl Desk {
         }
         let was = self.extra.desktop;
         self.extra.desktop.dim = self.amount(ui, "desktop-dim", tr("Background dim"), was.dim, MAX_DIM, "%");
-        // On Linux the compositor blurs what is behind the window, or does not.
+        // Elsewhere the system blurs what is behind the window, or does not.
         if cfg!(windows) {
             self.extra.desktop.blur = self.amount(ui, "desktop-blur", tr("Background blur"), was.blur, MAX_BLUR, "");
         }

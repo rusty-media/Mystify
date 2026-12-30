@@ -1071,10 +1071,10 @@ impl Context {
     }
 
     /// Whether the window can be see-through, so that a see-through
-    /// [`Context::clear_color`] shows what is behind it. Only on Linux, where
-    /// the window has rounded corners and the surface takes premultiplied alpha.
+    /// [`Context::clear_color`] shows what is behind it. On macOS, which blurs it,
+    /// and on Linux where the window has rounded corners and the surface takes premultiplied alpha.
     pub fn transparent_window(&self) -> bool {
-        cfg!(target_os = "linux") && self.paint.transparent
+        crate::gpu::SCENE_ALPHA && self.paint.transparent
     }
 
     /// Returns a painter for the whole window, behind all widgets.
