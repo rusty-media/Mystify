@@ -5,6 +5,17 @@ says how each feature behaves. This file says in what order, where, and how to t
 
 Branch: `feat/macos-linux-support`, from `main` at `4c61c9f`.
 
+**Scope: macOS only.** The owner left Linux out. That changes the tasks below:
+
+- Dropped: 1 (`zbus` is only used on Linux), 3 and 8.
+- macOS part only: 4 to 7, 9 to 12, 15, 16 and 17. Leave out what they say about Linux.
+- Canvas (5) and theme (6) stay as they are on Linux: limit the new conditions to Windows and macOS.
+- 11 no longer waits for 8. 15 needs only 2.
+- Code that Linux shares must still compile and pass its tests there.
+
+Order now: 2, 4, 5, 6, 7, 9, 10, 11, 12, 13, 14, 15, 16, 17. Task 4 waits for the workflow branch, so
+the features can start before it.
+
 ## Rules for every task
 
 - One task, one commit. Windows behavior does not change.
