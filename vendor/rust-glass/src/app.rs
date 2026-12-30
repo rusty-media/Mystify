@@ -1019,6 +1019,8 @@ impl<A: App> Host<A> {
             use wgpu::CurrentSurfaceTexture as C;
             // Until it is shown, also when the surface has none to draw on now.
             self.present = true;
+            #[cfg(target_os = "android")]
+            let asked_at = Instant::now();
             let frame = match live.surface.get_current_texture() {
                 C::Success(t) => t,
                 C::Suboptimal(t) => {
@@ -1058,6 +1060,8 @@ impl<A: App> Host<A> {
                 }
             };
             enc = Instant::now();
+            #[cfg(target_os = "android")]
+            self.android.motion.waited(enc - asked_at);
             let view = frame.texture.create_view(&Default::default());
             let square = live.corner <= 0.0
                 || live.window.is_maximized()
@@ -1092,7 +1096,7 @@ impl<A: App> Host<A> {
         self.info.last = last;
         self.info.peak = self.peaks.add(time, last);
         #[cfg(target_os = "android")]
-        self.android.motion.add(last, self.ctx.wants_repaint());
+        self.android.motion.add(last, self.ctx.wants_repaint(), self.app.frame_limit());
         if let Some(t) = &mut self.trace {
             let g = &self.info.gpu;
             let gpu = g.gpu_ms_last.map_or("-".into(), |ms| format!("{ms:.2}"));
@@ -1715,6 +1719,13 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
                     el.set_control_flow(ControlFlow::WaitUntil(ready));
                     return;
                 }
+            }
+            #[cfg(target_os = "android")]
+            if let Some(ready) = self.android.motion.begin_at()
+                && now < ready
+            {
+                el.set_control_flow(ControlFlow::WaitUntil(ready));
+                return;
             }
             self.asked = true;
             live.window.request_redraw();

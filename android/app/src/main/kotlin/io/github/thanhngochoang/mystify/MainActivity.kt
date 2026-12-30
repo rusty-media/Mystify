@@ -86,13 +86,23 @@ class MainActivity : GameActivity() {
 
     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
         super.surfaceChanged(holder, format, width, height)
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || !holder.surface.isValid) return
-        // Android cannot tell how fast Rust draws, and may leave the display at 60 Hz.
+        askForSpeed(holder.surface)
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        // The battery saver may have been switched in the meantime.
+        if (hasFocus) mSurfaceView?.holder?.surface?.let(::askForSpeed)
+    }
+
+    /** Android cannot tell how fast Rust draws, and may leave the display at 60 Hz. */
+    private fun askForSpeed(surface: Surface) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || !surface.isValid) return
         val now = display?.mode ?: return
         val best = display?.supportedModes.orEmpty()
             .filter { it.physicalWidth == now.physicalWidth && it.physicalHeight == now.physicalHeight }
             .maxOfOrNull { it.refreshRate } ?: return
-        holder.surface.setFrameRate(best, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)
+        surface.setFrameRate(best, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {

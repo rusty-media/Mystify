@@ -298,6 +298,9 @@ pub(crate) fn autoscroll_velocity(delta: f32) -> f32 {
                 // It gives, and stays there for as long as the finger does.
                 ax.target = ax.target.clamp(0.0, max[a]) + if over == 0.0 { 0.0 } else { rubber_band(over, limit) }
             } else if over != 0.0 {
+                if ui.ctx.touch_scrolls(id, a) {
+                    ui.ctx.stop_glide();
+                }
                 ax.target = ax.target.clamp(0.0, max[a]) + rubber_band(over, limit);
                 let back = (-dt * 11.0).exp();
                 let o = ax.target - ax.target.clamp(0.0, max[a]);
@@ -801,6 +804,45 @@ mod tests {
         page.step(&up);
         let after = (0..60).map(|_| page.step(&[])).last().unwrap();
         assert_eq!(after, before, "the finger rested");
+    }
+
+    #[test]
+    fn a_touch_stops_a_gliding_page_and_is_no_tap() {
+        let path: Vec<_> = (0..10).map(|i| (75.0, 100.0 + i as f32 * 12.0)).collect();
+        let mut page = Page::new(4000.0);
+        // Away from the shelf, then back so that it glides to where the finger comes down.
+        page.swipe(&(0..5).map(|i| (75.0, 180.0 - i as f32 * 15.0)).collect::<Vec<_>>());
+        for _ in 0..20 {
+            page.step(&[]);
+        }
+        page.step(&[Event::TouchEnd(1, vec2(75.0, 120.0))]);
+        page.swipe(&path[..4]);
+        page.step(&[Event::TouchEnd(1, vec2(75.0, 136.0))]);
+        let gliding = page.step(&[]);
+        assert!(gliding.y < 0.0, "{gliding:?}");
+        page.step(&[Event::TouchStart(1, vec2(75.0, 60.0))]);
+        let stopped = page.step(&[]);
+        page.step(&[Event::TouchEnd(1, vec2(75.0, 60.0))]);
+        for _ in 0..30 {
+            assert_eq!(page.step(&[]), stopped);
+        }
+        assert_eq!(page.taps, 0);
+        // The next one is meant for the card again.
+        page.step(&[Event::TouchStart(1, vec2(75.0, 60.0))]);
+        page.step(&[Event::TouchEnd(1, vec2(75.0, 60.0))]);
+        page.step(&[]);
+        assert_eq!(page.taps, 1);
+    }
+
+    #[test]
+    fn a_thrown_page_stops_at_its_end() {
+        let mut page = Page::new(1200.0);
+        let path: Vec<_> = (0..20).map(|i| (75.0, 700.0 - i as f32 * 30.0)).collect();
+        page.swipe(&path);
+        page.step(&[Event::TouchEnd(1, vec2(75.0, 130.0))]);
+        let seen: Vec<_> = (0..90).map(|_| page.step(&[]).y).collect();
+        assert!(seen.iter().all(|y| *y > -660.0), "{seen:?}");
+        assert!((seen[89] + 600.0).abs() < 0.5, "{seen:?}");
     }
 
     #[test]

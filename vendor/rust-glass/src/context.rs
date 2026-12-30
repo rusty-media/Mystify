@@ -366,10 +366,45 @@ pub struct Context {
     touch_scrolling: bool,
     touch_scroll_target: [Option<Id>; 2],
     touch_vel: Vec2,
+    /// The last steps of the finger, each with the time since the one before.
+    touch_steps: Vec<(f64, f32, Vec2)>,
     /// When the finger last moved.
     touch_moved_at: f64,
     touch_coast: Vec2,
     touch_long_pressed: bool,
+}
+
+/// The fastest that a finger throws a page, in points per second. As on Android.
+const MAX_FLING: f32 = 8000.0;
+
+/// How far a thrown page goes in `dt` seconds at `speed`, and its speed after that.
+///
+/// This is how lists of Android glide (`OverScroller`): a hard throw goes far, a light one stops
+/// soon. The way that is left only depends on the speed, so there is nothing else to keep.
+fn glide(speed: f32, dt: f32) -> (f32, f32) {
+    // Its friction, on a screen where a point is 1/160 inch.
+    const REFERENCE: f32 = 0.015 * 9.80665 * 39.37 * 160.0 * 0.84 / 0.35;
+    const RATE: f32 = 2.358_201_8;
+    let rest = RATE * 0.35 * (speed / REFERENCE).powf(1.0 / (RATE - 1.0));
+    let left = (1.0 - dt / rest).max(0.0);
+    (speed * rest / RATE * (1.0 - left.powf(RATE)), speed * left.powf(RATE - 1.0))
+}
+
+#[test]
+fn a_page_glides_as_far_as_on_android() {
+    for (speed, way) in [(500.0, 58.0), (1000.0, 194.0), (2000.0, 647.0), (4000.0, 2157.0), (8000.0, 7187.0)] {
+        // At any frame rate.
+        for dt in [1.0 / 30.0, 1.0 / 60.0, 1.0 / 120.0] {
+            let (mut v, mut at) = (speed, 0.0);
+            while v > 0.0 {
+                let (step, left) = glide(v, dt);
+                assert!(left < v);
+                at += step;
+                v = left;
+            }
+            assert!((at - way).abs() < 1.0 + way * 0.005, "{speed}: {at}, not {way}");
+        }
+    }
 }
 
 /// A widget's state, with the frame and time it was last used.
@@ -482,6 +517,7 @@ impl Context {
             touch_scroll_target: [None; 2],
             touch_vel: Vec2::ZERO,
             touch_moved_at: 0.0,
+            touch_steps: Vec::new(),
             touch_coast: Vec2::ZERO,
             touch_long_pressed: false,
         }
@@ -574,6 +610,7 @@ impl Context {
                 }
             }
         }
+        let gliding = (self.touch_coast, self.touch_scroll_target);
         if self.input.pressed || self.input.secondary_clicked || self.input.middle_clicked || self.input.scroll != Vec2::ZERO {
             self.touch_coast = Vec2::ZERO;
         }
@@ -645,6 +682,15 @@ impl Context {
             self.touch_vel = Vec2::ZERO;
             self.touch_drag_widget = best_sense == Some(Sense::Drag);
             self.touch_scroll_target = self.scroll_target;
+            self.touch_steps.clear();
+            // A finger on a page that glides stops it, and means nothing that is under it.
+            let (glide, of) = gliding;
+            let along = (glide.y.abs() > glide.x.abs()) as usize;
+            if glide.length() > 50.0 && of[along].is_some() && of[along] == self.scroll_target[along] {
+                self.touch_scrolling = true;
+                self.touch_drag_widget = false;
+                self.touch_scroll_target[1 - along] = None;
+            }
         }
         let mut touch_axes = [self.touch_scroll_target[0].is_some(), self.touch_scroll_target[1].is_some()];
         if self.input.touch_active && !self.touch_drag_widget && !self.touch_long_pressed {
@@ -688,11 +734,17 @@ impl Context {
                         self.input.scroll += step;
                         self.touch_moved_at = time;
                         if self.dt > 0.0005 {
-                            let inst = vec2(
-                                (step.x / self.dt).clamp(-6000.0, 6000.0),
-                                (step.y / self.dt).clamp(-6000.0, 6000.0),
-                            );
-                            self.touch_vel = self.touch_vel * 0.6 + inst * 0.4;
+                            // Over the last frames: a single one may hold more or fewer
+                            // reports of the finger than its share.
+                            self.touch_steps.retain(|s| time - s.0 < 0.05);
+                            self.touch_steps.push((time, self.dt, step));
+                            let (mut way, mut took) = (Vec2::ZERO, 0.0);
+                            for s in &self.touch_steps {
+                                way += s.2;
+                                took += s.1;
+                            }
+                            let v = way * (1.0 / took);
+                            self.touch_vel = v * (MAX_FLING / v.length().max(MAX_FLING));
                         }
                         self.repaint = true;
                     }
@@ -748,9 +800,10 @@ impl Context {
         if !self.input.touch_active && self.touch_coast.length() > 12.0 {
             self.scroll_target = self.touch_scroll_target;
             if self.dt > 0.0 {
-                let step = self.touch_coast * self.dt;
-                self.input.scroll += step;
-                self.touch_coast = self.touch_coast * (-self.dt * 5.2).exp();
+                let (way, left) = glide(self.touch_coast.length(), self.dt);
+                let along = self.touch_coast * (1.0 / self.touch_coast.length());
+                self.input.scroll += along * way;
+                self.touch_coast = along * left;
             }
             if self.touch_coast.length() <= 12.0 {
                 self.touch_coast = Vec2::ZERO;
@@ -1298,6 +1351,11 @@ impl Context {
     /// Whether a finger scrolls `id` on this axis, or did and the page still coasts.
     pub(crate) fn touch_scrolls(&self, id: Id, axis: usize) -> bool {
         self.touch_scroll_target[axis] == Some(id) && (self.touch_scrolling || self.touch_coast != Vec2::ZERO)
+    }
+    /// Ends the glide of a page that has come to its end.
+    pub(crate) fn stop_glide(&mut self) {
+        self.touch_coast = Vec2::ZERO;
+        self.touch_scroll_target = [None; 2];
     }
     /// Whether that finger is still down.
     pub(crate) fn touch_holds(&self, id: Id, axis: usize) -> bool {

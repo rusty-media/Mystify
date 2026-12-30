@@ -31,17 +31,39 @@ pub(crate) fn remember(app: &AndroidApp) {
 #[derive(Default)]
 pub(crate) struct Motion {
     frames: Vec<crate::app::FrameTimes>,
+    /// Time for which each of them waited until the display had room, in milliseconds.
+    waits: Vec<f32>,
+    wait: f32,
+    /// When the last frame was handed over, and how long the next one can wait before it begins.
+    done: Option<std::time::Instant>,
+    spare: f32,
 }
 
 impl Motion {
-    pub fn add(&mut self, frame: crate::app::FrameTimes, goes_on: bool) {
+    /// When the next frame should begin. A frame reads the finger when it begins, so one that then
+    /// waits for the display shows where the finger was. It is better to wait first.
+    pub fn begin_at(&self) -> Option<std::time::Instant> {
+        Some(self.done? + std::time::Duration::from_secs_f32(self.spare / 1000.0))
+    }
+
+    pub fn waited(&mut self, wait: std::time::Duration) {
+        self.wait = wait.as_secs_f32() * 1000.0;
+    }
+
+    pub fn add(&mut self, frame: crate::app::FrameTimes, goes_on: bool, limit: Option<std::time::Duration>) {
+        let wait = std::mem::take(&mut self.wait);
+        // Some milliseconds stay for frames that take longer. Never more than a frame at 60 Hz.
+        self.spare = if frame.interval_ms > 0.0 { (self.spare + wait - 4.0).clamp(0.0, 12.0) } else { 0.0 };
+        self.done = Some(std::time::Instant::now());
         if frame.interval_ms > 0.0 {
             self.frames.push(frame);
+            self.waits.push(wait);
         }
         if (goes_on && self.frames.len() < 1200) || self.frames.is_empty() {
             return;
         }
         let frames = std::mem::take(&mut self.frames);
+        let mut waits = std::mem::take(&mut self.waits);
         if frames.len() < 60 {
             return;
         }
@@ -50,13 +72,17 @@ impl Motion {
             all.sort_by(f32::total_cmp);
             format!("{:.1}/{:.1}", all[all.len() / 2], all[all.len() * 95 / 100])
         };
+        waits.sort_by(f32::total_cmp);
         log::info!(
-            "{} frames, median/95% ms: apart {}, interface {}, sending {}, gpu {}",
+            "{} frames, median/95% ms: apart {}, interface {}, sending {}, gpu {}, waiting {:.1}/{:.1}, limit {}",
             frames.len(),
             of(|f| f.interval_ms),
             of(|f| f.ui_ms),
             of(|f| f.encode_ms),
             of(|f| f.gpu_ms.unwrap_or(0.0)),
+            waits[waits.len() / 2],
+            waits[waits.len() * 95 / 100],
+            limit.map_or("none".into(), |l| format!("{:.1}", l.as_secs_f32() * 1000.0)),
         );
     }
 }
