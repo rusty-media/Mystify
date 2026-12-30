@@ -5,7 +5,11 @@ Status: approved by the owner on 2026-12-30.
 **Changed by the owner the same day: Linux is left out for now.** Only macOS is built, packaged and
 released next to Windows. Everything below about Linux stays as notes for later and is not part of
 this work: its packages, its features, its tests and its "experimental" release. Linux keeps building
-and passing its tests as it does today. Releases need `windows` and `macos` only.
+and passing its tests as it does today. 
+**And: only Macs with Apple silicon.** There is no universal app and no Intel build. The download is
+`Mystify-<version>-macos-arm64.zip`. Packaging and the Release workflow are made on the branch
+`ci/macos-release`, not here; what it decides about them, such as the oldest macOS, goes before what
+is written below. This work brings the features only.
 
 Lines marked **(call)** are the author's choices, not something the owner said.
 

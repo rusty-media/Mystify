@@ -5,16 +5,17 @@ says how each feature behaves. This file says in what order, where, and how to t
 
 Branch: `feat/macos-linux-support`, from `main` at `4c61c9f`.
 
-**Scope: macOS only.** The owner left Linux out. That changes the tasks below:
+**Scope: the features, for Macs with Apple silicon.** The owner left out Linux and Intel Macs.
+Packaging and releasing are done on `ci/macos-release`. That changes the tasks below:
 
-- Dropped: 1 (`zbus` is only used on Linux), 3 and 8.
-- macOS part only: 4 to 7, 9 to 12, 15, 16 and 17. Leave out what they say about Linux.
+- Dropped: 1, 3 and 8 (Linux), 2, 4 and 15 (packaging and workflows).
+- macOS part only: 5 to 7, 9 to 12, 16 and 17. Leave out what they say about Linux and Intel.
 - Canvas (5) and theme (6) stay as they are on Linux: limit the new conditions to Windows and macOS.
-- 11 no longer waits for 8. 15 needs only 2.
-- Code that Linux shares must still compile and pass its tests there.
+- 11 no longer waits for 8. 16 only covers the features; the downloads are described on the other branch.
+- Code that Linux and Windows share must still compile and pass its tests there.
 
-Order now: 2, 4, 5, 6, 7, 9, 10, 11, 12, 13, 14, 15, 16, 17. Task 4 waits for the workflow branch, so
-the features can start before it.
+Order: 5, 6, 7, 9, 10, 11, 12, 13, 14, 16, 17. Merge `main` in once `ci/macos-release` is there: 7, 13
+and 17 need its app package, and it also changes `updater.rs` and `text.rs`.
 
 ## Rules for every task
 
@@ -167,6 +168,6 @@ Tasks 5, 6, 7, 9 and 10 do not depend on each other, but 5, 7, 9 and 12 all touc
 
 ## Needs the owner
 
-- `ci/manual-release-only` merged before tasks 4 and 15.
+- `ci/macos-release` merged into `main` before tasks 13 and 17.
 - Signing in to Spotify for tasks 5 and 17.
-- Starting the Checks workflow for the Windows and Intel builds, after a push they allow.
+- Starting the Checks workflow for the other systems, after a push they allow.
