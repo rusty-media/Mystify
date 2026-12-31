@@ -8,7 +8,7 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 #[cfg(target_os = "linux")]
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -163,6 +163,7 @@ impl Splice {
 pub struct Player {
     inner: PlayerInner,
     lost: Arc<AtomicBool>,
+    rest: Mutex<Rest>,
 }
 
 enum PlayerInner {
@@ -710,10 +711,14 @@ enum Output {
     Device(cpal::Device, cpal::StreamConfig),
 }
 
+/// How long music is paused before the output is stopped. Until then it plays silence, so pressing
+/// pause and play in a row does not open it each time.
+const REST_AFTER: Duration = Duration::from_secs(3);
+
 /// Keeps an output playing until it is dropped.
 enum Stream {
     #[cfg(any(test, feature = "lab"))]
-    Silent { _stream: Arc<()> },
+    Silent { _stream: Arc<()>, asleep: Arc<AtomicBool> },
     #[cfg(target_os = "linux")]
     Server(pulse::Stream),
     Device {
@@ -731,6 +736,41 @@ impl Stream {
             stream.set_paused(paused);
         }
     }
+
+    /// Whether an output that plays nothing has to be stopped. Android keeps the processor awake for
+    /// one that only gets silence.
+    const RESTS: bool = cfg!(any(test, target_os = "android"));
+
+    fn stop(&self) -> Result<(), String> {
+        match self {
+            #[cfg(any(test, feature = "lab"))]
+            Self::Silent { asleep, .. } => asleep.store(true, Ordering::Relaxed),
+            #[cfg(target_os = "linux")]
+            Self::Server(_) => (),
+            Self::Device { _stream, .. } => _stream.pause().map_err(|e| e.to_string())?,
+        }
+        Ok(())
+    }
+
+    fn start(&self) -> Result<(), String> {
+        match self {
+            #[cfg(any(test, feature = "lab"))]
+            Self::Silent { asleep, .. } => asleep.store(false, Ordering::Relaxed),
+            #[cfg(target_os = "linux")]
+            Self::Server(_) => (),
+            Self::Device { _stream, .. } => _stream.play().map_err(|e| e.to_string())?,
+        }
+        Ok(())
+    }
+}
+
+/// When the music was paused, and whether the output was stopped since.
+#[derive(Default)]
+struct Rest {
+    since: Option<Instant>,
+    asleep: bool,
+    /// When it was last started again.
+    woken: Option<Instant>,
 }
 
 // Only a sound server resamples for us and wants to know what plays.
@@ -801,20 +841,24 @@ impl Output {
             Self::Silent => {
                 let stream = Arc::new(());
                 let playing = Arc::downgrade(&stream);
+                let asleep = Arc::new(AtomicBool::new(false));
+                let sleeps = asleep.clone();
                 #[cfg(test)]
                 let title = title.to_owned();
                 thread::spawn(move || {
                     let mut buffer = vec![0.; rate as usize / 100 * 2];
                     let mut next = Instant::now();
                     while playing.strong_count() > 0 {
-                        fill(&mut buffer);
-                        #[cfg(test)]
-                        clicks::TAPES.lock().unwrap().entry(title.clone()).or_default().extend(&buffer);
+                        if !sleeps.load(Ordering::Relaxed) {
+                            fill(&mut buffer);
+                            #[cfg(test)]
+                            clicks::TAPES.lock().unwrap().entry(title.clone()).or_default().extend(&buffer);
+                        }
                         next += Duration::from_millis(10);
                         thread::sleep(next.saturating_duration_since(Instant::now()));
                     }
                 });
-                Ok(Stream::Silent { _stream: stream })
+                Ok(Stream::Silent { _stream: stream, asleep })
             }
             #[cfg(target_os = "linux")]
             Self::Server(server, sink) => {
@@ -1058,6 +1102,7 @@ impl Player {
                 gain,
             }),
             lost,
+            rest: Default::default(),
         })
     }
 
@@ -1223,6 +1268,8 @@ impl Player {
                 seen_handovers: AtomicU64::new(0),
             }),
             lost,
+            // A cued song is paused from the start.
+            rest: Mutex::new(Rest { since: (!playing).then(Instant::now), ..Default::default() }),
         })
     }
 
@@ -1500,8 +1547,44 @@ impl Player {
                 now
             }
         };
-        self.stream().set_paused(!now);
+        self.set_resting(!now);
         now
+    }
+
+    fn set_resting(&self, paused: bool) {
+        self.stream().set_paused(paused);
+        let mut rest = self.rest.lock().unwrap_or_else(PoisonError::into_inner);
+        if !paused {
+            if rest.asleep && self.stream().start().is_err() {
+                // It went away meanwhile. The player opens another one at the same place.
+                self.lost.store(true, Ordering::Relaxed);
+            }
+            *rest = Rest { woken: rest.asleep.then(Instant::now).or(rest.woken), ..Default::default() };
+        } else if rest.since.is_none() {
+            rest.since = Some(Instant::now());
+        }
+    }
+
+    /// Whether the output was only just started again after a rest. If it is lost now, it went away
+    /// while nothing played, as when headphones are taken out in a pause.
+    pub fn just_woke(&self) -> bool {
+        self.rest.lock().unwrap_or_else(PoisonError::into_inner).woken.is_some_and(|at| at.elapsed() < Duration::from_secs(1))
+    }
+
+    /// Stops the output once music has been paused for a while. Has to be called now and then;
+    /// returns whether the output is stopped.
+    pub fn rest(&self) -> bool {
+        self.rest_after(REST_AFTER)
+    }
+
+    fn rest_after(&self, wait: Duration) -> bool {
+        let mut rest = self.rest.lock().unwrap_or_else(PoisonError::into_inner);
+        if Stream::RESTS && !rest.asleep && rest.since.is_some_and(|at| at.elapsed() >= wait) {
+            // One that cannot be stopped is not asked again before the next pause.
+            rest.asleep = self.stream().stop().is_ok();
+            rest.since = None;
+        }
+        rest.asleep
     }
 
     pub fn pause(&self) {
@@ -1509,7 +1592,7 @@ impl Player {
             PlayerInner::Full(f) => f.playing.store(false, Ordering::Relaxed),
             PlayerInner::Stream(s) => s.shared.playing.store(false, Ordering::Relaxed),
         }
-        self.stream().set_paused(true);
+        self.set_resting(true);
     }
 
     pub fn resume(&self) {
@@ -1517,7 +1600,7 @@ impl Player {
             PlayerInner::Full(f) => f.playing.store(true, Ordering::Relaxed),
             PlayerInner::Stream(s) => s.shared.playing.store(true, Ordering::Relaxed),
         }
-        self.stream().set_paused(false);
+        self.set_resting(false);
     }
 
     /// Fades the current output to silence without cutting the waveform, then
@@ -1638,6 +1721,39 @@ pub(crate) mod clicks {
     fn tone() -> impl Iterator<Item = f32> {
         (0..RATE * 4).map(|n| (n as f32 * std::f32::consts::TAU * 220. / RATE as f32).sin() * 0.9)
     }
+    /// Music that is paused for a while lets go of the output, and goes on where it was.
+    #[test]
+    fn a_long_pause_stops_the_output() {
+        let title = "a long pause";
+        let player = Player::play_decoder(wav(RATE, 1, tone()), 0, None, Default::default(), 1., title).unwrap();
+        let taped = || heard(title).len();
+        let wait = |ms| thread::sleep(Duration::from_millis(ms));
+        wait(200);
+        assert!(!player.rest_after(Duration::ZERO) && !player.just_woke(), "it plays");
+        player.pause();
+        wait(150);
+        assert!(!player.rest_after(Duration::from_secs(60)), "a short pause");
+        assert!(player.rest_after(Duration::ZERO));
+        wait(50);
+        let (before, at) = (taped(), player.position_ms());
+        wait(150);
+        assert_eq!(taped(), before, "nothing is asked for more sound");
+        assert!(player.rest(), "it stays so");
+        player.resume();
+        wait(200);
+        assert!(!player.rest_after(Duration::ZERO));
+        assert!(taped() > before && player.position_ms() > at, "it goes on");
+        assert!(!player.is_lost() && player.just_woke());
+        player.pause();
+        player.resume();
+        assert!(player.just_woke(), "still soon after");
+        // The other way to pause.
+        assert!(!player.toggle_pause());
+        assert!(player.rest_after(Duration::ZERO));
+        assert!(player.toggle_pause());
+        assert!(!player.rest_after(Duration::ZERO));
+    }
+
     /// What a listener does to a song, while it is loud.
     fn listen(player: Player, title: &str) {
         after(title, 250, || player.seek_ms(2_003).unwrap());

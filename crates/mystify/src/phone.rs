@@ -153,6 +153,12 @@ mod start {
         result
     }
 
+    /// Whether the app has no window: the upkeep takes over, and Spotify is asked less.
+    fn set_away(away: bool) {
+        crate::connect::set_away(away);
+        UPKEEP.set_away(away)
+    }
+
     /// The event loop's side of the app.
     struct Phone(Arc<Mutex<Mystify>>);
 
@@ -167,7 +173,7 @@ mod start {
             lock(&self.0).zoom()
         }
         fn host_window(&mut self, window: Arc<Window>) {
-            UPKEEP.set_away(false);
+            set_away(false);
             lock(&self.0).host_window(window)
         }
         fn window_dropped(&mut self) {
@@ -178,13 +184,13 @@ mod start {
                 d.save()
             }
             drop(app);
-            UPKEEP.set_away(true)
+            set_away(true)
         }
         fn woken(&mut self, ctx: &mut Context) {
             lock(&self.0).woken(ctx)
         }
         fn closed(&mut self) {
-            UPKEEP.set_away(false);
+            set_away(false);
             lock(&self.0).closed()
         }
         fn setup(&mut self, ctx: &mut Context) {

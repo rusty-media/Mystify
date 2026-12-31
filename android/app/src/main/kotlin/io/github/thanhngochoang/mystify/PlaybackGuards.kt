@@ -15,8 +15,8 @@ import android.util.Log
 
 /**
  * What a music player owes the system while it plays: audio focus, silence when the headphones come
- * out, and a CPU and Wi-Fi that stay awake for the stream. All of it is taken when Rust says it is
- * playing and given back when it is not. Main thread only.
+ * out, and a CPU that stays awake. All of it is taken when Rust says it is playing and given back
+ * when it is not. Main thread only.
  */
 class PlaybackGuards(context: Context) {
     private val app = context.applicationContext
@@ -33,8 +33,10 @@ class PlaybackGuards(context: Context) {
         setReferenceCounted(false)
     }
 
-    // The low latency mode only works with the screen on, so it is no use here. Android 14 treats
-    // the high-performance mode as that one, and older versions still keep Wi-Fi awake with it.
+    // Only for a song that somebody waits for. Songs are downloaded whole and the next one long before
+    // its turn, so the rest of the time Wi-Fi may save power. The low latency mode only works with the
+    // screen on, so it is no use here. Android 14 treats the high-performance mode as that one, and
+    // older versions still keep Wi-Fi awake with it.
     @Suppress("DEPRECATION")
     private val wifiLock = wifi.createWifiLock(
         WifiManager.WIFI_MODE_FULL_HIGH_PERF,
@@ -65,7 +67,10 @@ class PlaybackGuards(context: Context) {
     /** Call on every state Rust publishes. */
     fun update(now: NowPlaying?) {
         val nowPlaying = now?.wantsToPlay == true
-        if (nowPlaying == playing) return
+        if (nowPlaying == playing) {
+            hurry(nowPlaying && now?.state == PlayState.BUFFERING)
+            return
+        }
         playing = nowPlaying
         if (playing) {
             // The person asked for sound, so whatever interrupted us before no longer matters.
@@ -77,7 +82,7 @@ class PlaybackGuards(context: Context) {
             }
             // A day is more than any album; it only keeps a forgotten lock from draining the battery.
             wakeLock.acquire(WAKE_LOCK_MS)
-            wifiLock.acquire()
+            hurry(now?.state == PlayState.BUFFERING)
             if (!noisyRegistered) {
                 app.registerReceiver(noisy, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY))
                 noisyRegistered = true
@@ -85,6 +90,12 @@ class PlaybackGuards(context: Context) {
         } else {
             release(keepFocus = policy.resumeOnGain)
         }
+    }
+
+    /** Keeps Wi-Fi fast while a song is not there yet. */
+    private fun hurry(on: Boolean) {
+        if (on == wifiLock.isHeld) return
+        if (on) wifiLock.acquire() else wifiLock.release()
     }
 
     /** Gives back everything, for when the service ends. */
