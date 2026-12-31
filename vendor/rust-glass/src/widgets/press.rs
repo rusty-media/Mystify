@@ -13,6 +13,12 @@ pub fn rubber_band(distance: f32, limit: f32) -> f32 {
     distance.signum() * (1.0 - 1.0 / (a / limit + 1.0)) * limit
 }
 
+/// How far was pulled to get `given` from [`rubber_band`].
+pub(crate) fn unrubber_band(given: f32, limit: f32) -> f32 {
+    let a = given.abs().min(limit * 0.99);
+    given.signum() * a / (limit - a) * limit / 0.55
+}
+
 #[derive(Clone, Copy, Default)]
 struct PressState {
     press: Spring,

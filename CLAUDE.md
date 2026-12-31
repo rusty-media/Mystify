@@ -14,8 +14,10 @@ is not a reason. When they ask:
    `# Mystify <version>`. Under `## What’s new` goes a list; the first three points of the file also
    show up in the app after an update, so keep those short. Then, under `## Downloads`, the
    downloads: `Mystify-<version>-Setup.exe` is the installer, `Mystify-<version>-Portable.exe` runs
-   without installing, `Mystify-<version>-macos-arm64.dmg` is for Macs with Apple silicon.
+   without installing, `Mystify-<version>-macos-arm64.dmg` is for Macs with Apple silicon,
+   `Mystify-<version>-android-arm64.apk` is for phones with Android 10 or newer.
 3. Get that into `main`.
-4. Run the `Release` workflow on `main`. It tests, builds for Windows and macOS, and publishes the
-   release with its tag, checksums and list of changes.
+4. Run the `Release` workflow on `main`. It tests, builds for Windows, macOS and Android, and
+   publishes the release with its tag, checksums and list of changes. It stops at once if the
+   repository has no secrets with the Android signing key; `README.md` says how the owner sets them.
 5. Look at the finished release, then give the owner its link.

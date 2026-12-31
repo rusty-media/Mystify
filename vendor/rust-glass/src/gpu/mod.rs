@@ -87,6 +87,46 @@ const HALF_MIN: f32 = 64.0;
 /// Shape kind of the inside of glass drawn at half resolution.
 const HALF_SHAPE: u32 = 6;
 
+/// The limits the device is asked for, given what the adapter has.
+///
+/// The defaults of wgpu are what a desktop has, and more than the renderer uses: three storage
+/// buffers and three textures in a stage, a handful of small uniform buffers, one invocation per
+/// compute workgroup. Phones with Vulkan have what the specification requires and often little
+/// more; some Mali and PowerVR parts allow four storage buffers in a stage and a 16 KiB uniform
+/// buffer. The device is refused when it asks for more than the adapter has, so on Android it asks
+/// for the limits wgpu sets for such devices, and never more than the adapter reports.
+fn required_limits(adapter: &wgpu::Limits) -> wgpu::Limits {
+    limits_for(adapter, cfg!(target_os = "android"))
+}
+
+fn limits_for(adapter: &wgpu::Limits, phone: bool) -> wgpu::Limits {
+    if phone {
+        wgpu::Limits::downlevel_defaults()
+            .using_resolution(adapter.clone())
+            .using_alignment(adapter.clone())
+            .or_worse_values_from(adapter)
+    } else {
+        wgpu::Limits::default().using_resolution(adapter.clone())
+    }
+}
+
+/// Whether `limits` are enough for the renderer. The shaders bind three storage buffers and three
+/// sampled textures in a stage, and a render target as large as the largest window.
+fn enough_limits(limits: &wgpu::Limits) -> Result<(), String> {
+    let needs = [
+        ("storage buffers per stage", limits.max_storage_buffers_per_shader_stage, 3),
+        ("sampled textures per stage", limits.max_sampled_textures_per_shader_stage, 3),
+        ("bind groups", limits.max_bind_groups, 3),
+        ("texture size", limits.max_texture_dimension_2d, 4096),
+    ];
+    for (what, have, need) in needs {
+        if have < need {
+            return Err(format!("the graphics adapter allows {have} {what}, the renderer needs {need}"));
+        }
+    }
+    Ok(())
+}
+
 /// Device and queue, shared by all windows.
 pub struct Gpu {
     // Kept for as long as the device and its surfaces live.
@@ -156,11 +196,14 @@ impl Gpu {
             ..Default::default()
         }))
         .map_err(|e| format!("no graphics adapter: {e}"))?;
+        if cfg!(target_os = "android") {
+            enough_limits(&adapter.limits())?;
+        }
         let features = adapter.features() & wgpu::Features::TIMESTAMP_QUERY;
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("rust-glass"),
             required_features: features,
-            required_limits: wgpu::Limits::default().using_resolution(adapter.limits()),
+            required_limits: required_limits(&adapter.limits()),
             // The preset for low usage grows its blocks to 64 MB, of which a third stayed empty.
             memory_hints: wgpu::MemoryHints::Manual { suballocated_device_memory_block_size: (4 << 20)..(16 << 20) },
             ..Default::default()
@@ -2704,5 +2747,52 @@ mod tests {
         let p = plan(&d);
         assert_eq!(p.passes.len(), 3);
         assert!(matches!(p.passes[2].items[..], [Item::Glass(1)]));
+    }
+}
+
+#[cfg(test)]
+mod limit_tests {
+    use super::*;
+
+    #[test]
+    fn what_a_phone_may_have_is_enough() {
+        // About the least a Vulkan device may report, with the screen of a current phone.
+        let phone = wgpu::Limits {
+            max_storage_buffers_per_shader_stage: 4,
+            max_uniform_buffer_binding_size: 16 << 10,
+            max_compute_invocations_per_workgroup: 128,
+            max_color_attachments: 4,
+            max_texture_dimension_2d: 4096,
+            ..wgpu::Limits::downlevel_defaults()
+        };
+        assert!(enough_limits(&phone).is_ok());
+        let asked = limits_for(&phone, true);
+        assert!(asked.check_limits(&phone), "the device must not ask for more than the adapter has");
+        assert_eq!(asked.max_texture_dimension_2d, 4096);
+        // The defaults would have been refused.
+        assert!(!wgpu::Limits::default().check_limits(&phone));
+    }
+
+    #[test]
+    fn a_phone_with_less_than_the_defaults_in_other_places_still_gets_a_device() {
+        let phone = wgpu::Limits {
+            max_compute_invocations_per_workgroup: 64,
+            max_inter_stage_shader_variables: 14,
+            min_uniform_buffer_offset_alignment: 512,
+            ..wgpu::Limits::downlevel_defaults()
+        };
+        assert!(limits_for(&phone, true).check_limits(&phone));
+    }
+
+    #[test]
+    fn too_little_is_reported_early() {
+        let few = wgpu::Limits { max_storage_buffers_per_shader_stage: 2, ..wgpu::Limits::downlevel_defaults() };
+        assert!(enough_limits(&few).unwrap_err().contains("storage buffers"));
+    }
+
+    #[test]
+    fn the_desktop_asks_as_before() {
+        let adapter = wgpu::Limits { max_texture_dimension_2d: 16384, ..wgpu::Limits::default() };
+        assert_eq!(limits_for(&adapter, false), wgpu::Limits::default().using_resolution(adapter.clone()));
     }
 }

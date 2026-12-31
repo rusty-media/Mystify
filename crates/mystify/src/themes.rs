@@ -2,6 +2,7 @@
 //! listener's own `custom.css` goes on top of them. [`files`] has the themes that listeners make.
 use super::*;
 use css::{Base, CustomTheme};
+use crate::model::BackgroundMotionStyle;
 
 mod editor;
 pub mod files;
@@ -59,8 +60,22 @@ presets! {
     "cherry"       "Cherry"              0x17090e 0x240f16 0x3a1823 0x522232 0xffe9ee 0xdcaeb9 0xff6b95;
 }
 
+/// For phones: one color behind everything, without the gradients and shadows of the others, so the
+/// graphics chip covers the screen once per frame. Black costs an OLED display nothing.
+pub const FLAT: &Preset = &Preset {
+    id: "flat",
+    name: "Flat",
+    base: 0x000000,
+    panel: 0x121214,
+    raised: 0x1e1e22,
+    hover: 0x2c2c32,
+    text: 0xffffff,
+    muted: 0xb4b2bc,
+    accent: 0xb9a2ff,
+};
+
 pub fn find(id: &str) -> Option<&'static Preset> {
-    PRESETS.iter().find(|p| p.id == id)
+    PRESETS.iter().chain([FLAT]).find(|p| p.id == id)
 }
 
 impl Preset {
@@ -81,6 +96,7 @@ impl Preset {
             ..Default::default()
         };
         match skin {
+            Skin::Glass if self == FLAT => self.colors(Skin::Spotify),
             // White over glass takes on the color of the backdrop, so the surfaces stay as they are.
             Skin::Glass => CustomTheme {
                 bg_top: Some(Color::hex(self.panel).lerp(Color::hex(self.raised), 0.5)),
@@ -342,15 +358,60 @@ impl Desk {
             ui.ctx.request_repaint();
         }
         settings::setting_hint(ui, tr("Match buttons, highlights, and progress bars to the playing album cover."));
+        if self.extra.dynamic_accent {
+            let sb = self.setting(ui, tr("Apply cover theme to"));
+            let slabels = DynamicThemeScope::ALL.map(|(_, label)| tr(label));
+            let mut sidx = DynamicThemeScope::ALL
+                .iter()
+                .position(|(s, _)| *s == self.extra.dynamic_theme_scope)
+                .unwrap_or(0);
+            if ui
+                .in_rect("dynamic-theme-scope", sb, |ui| {
+                    ui.add(Segmented::new(&mut sidx, &slabels).width(sb.width()))
+                })
+                .changed()
+            {
+                self.extra.dynamic_theme_scope = DynamicThemeScope::ALL[sidx].0;
+                self.save();
+                ui.ctx.request_repaint();
+            }
+        }
         if !css::spotify() && self.extra.graphics != Graphics::Off && !self.has_background() {
             if self.setting_switch(ui, tr("Moving background"), self.extra.moving_background) {
                 self.extra.moving_background ^= true;
                 self.save()
             }
             settings::setting_hint(ui, tr("The colors of the playing song drift slowly while the window is in front. Uses more of the GPU."));
+            if self.extra.moving_background {
+                let b = self.setting(ui, tr("Background motion"));
+                let labels = BackgroundMotionStyle::ALL.map(|(_, label)| tr(label));
+                let mut idx = BackgroundMotionStyle::ALL
+                    .iter()
+                    .position(|(s, _)| *s == self.extra.moving_background_style)
+                    .unwrap_or(0);
+                if ui
+                    .in_rect("moving-background-style", b, |ui| {
+                        ui.add(Segmented::new(&mut idx, &labels).width(b.width()))
+                    })
+                    .changed()
+                {
+                    self.extra.moving_background_style = BackgroundMotionStyle::ALL[idx].0;
+                    self.save();
+                    ui.ctx.request_repaint();
+                }
+                settings::setting_hint(
+                    ui,
+                    match self.extra.moving_background_style {
+                        BackgroundMotionStyle::Classic => tr("Subtle low-FPS drift and gentle color glow."),
+                        BackgroundMotionStyle::Fluid => tr("Smooth 30 FPS fluid color orbs inspired by animated album art."),
+                    },
+                );
+            }
         }
         if !css::spotify() && self.extra.graphics != Graphics::Off {
-            let custom_glass = self.extra.glass_blur.is_some() || self.extra.glass_opacity.is_some();
+            let custom_glass = self.extra.glass_blur.is_some()
+                || self.extra.glass_opacity.is_some()
+                || self.extra.glass_tint_strength.is_some();
             let mut blur = self.extra.glass_blur.unwrap_or(ui.ctx.theme.thick.blur).clamp(0., 64.);
             let blur_rect = self.setting(ui, tr("Glass blur"));
             let blur_r = ui.in_rect("glass-blur-slider", sub(blur_rect, 0., 2., (blur_rect.width() - 56.).max(80.), 32.), |ui| {
@@ -379,15 +440,93 @@ impl Desk {
                     self.save();
                 }
             }
+            let mut tint = (self.extra.glass_tint_strength.unwrap_or(0.) * 100.).clamp(0., 100.);
+            let tint_rect = self.setting(ui, tr("Glass tint"));
+            let tint_r = ui.in_rect("glass-tint-slider", sub(tint_rect, 0., 2., (tint_rect.width() - 56.).max(80.), 32.), |ui| {
+                ui.add(Slider::new(&mut tint, 0.0..=100.0).width((tint_rect.width() - 56.).max(80.)).scale(0.59).step(1.0).tint(accent_color()))
+            });
+            right(ui, sub(tint_rect, tint_rect.width() - 52., 0., 52., 34.), &format!("{:.0}%", tint), 13., Weight::Medium, MUTED);
+            if tint_r.changed() {
+                self.extra.glass_tint_strength = Some((tint.round() / 100.).clamp(0., 1.));
+                if tint_r.held {
+                    self.v.color_dirty = true;
+                } else {
+                    self.save();
+                }
+            }
             if custom_glass {
                 let reset_row = row(ui, 34.);
                 let rw = button_width(ui, tr("Reset glass"), 13., 28., 96.);
                 if pill(ui, "reset-glass-sliders", sub(reset_row, reset_row.width() - rw, 1., rw, 30.), tr("Reset glass"), None, false) {
                     self.extra.glass_blur = None;
                     self.extra.glass_opacity = None;
+                    self.extra.glass_tint_strength = None;
                     self.save();
                     ui.ctx.request_repaint();
                 }
+            }
+        }
+        // Audio visualizer style & color controls (shown in Full-Screen Mode).
+        {
+            let active_style = if self.extra.stage_visualizer {
+                self.extra.visualizer_style
+            } else {
+                VisualizerStyle::Off
+            };
+            let b = self.setting(ui, tr("Visualizer"));
+            let labels = VisualizerStyle::ALL.map(|(_, label)| tr(label));
+            let mut idx = VisualizerStyle::ALL
+                .iter()
+                .position(|(s, _)| *s == active_style)
+                .unwrap_or(4);
+            if ui
+                .in_rect("visualizer-style", b, |ui| {
+                    ui.add(Segmented::new(&mut idx, &labels).width(b.width()))
+                })
+                .changed()
+            {
+                let next = VisualizerStyle::ALL[idx].0;
+                self.extra.visualizer_style = next;
+                self.extra.stage_visualizer = next != VisualizerStyle::Off;
+                if !self.extra.stage_visualizer {
+                    self.v.stage.vis_levels.clear();
+                }
+                self.save();
+                ui.ctx.request_repaint();
+            }
+            if self.extra.stage_visualizer && self.extra.visualizer_style != VisualizerStyle::Off {
+                let cb = self.setting(ui, tr("Visualizer color"));
+                let clabels = VisualizerColor::ALL.map(|(_, label)| tr(label));
+                let mut cidx = VisualizerColor::ALL
+                    .iter()
+                    .position(|(c, _)| *c == self.extra.visualizer_color)
+                    .unwrap_or(0);
+                if ui
+                    .in_rect("visualizer-color", cb, |ui| {
+                        ui.add(Segmented::new(&mut cidx, &clabels).width(cb.width()))
+                    })
+                    .changed()
+                {
+                    self.extra.visualizer_color = VisualizerColor::ALL[cidx].0;
+                    self.save();
+                    ui.ctx.request_repaint();
+                }
+            }
+            let sb = self.setting(ui, tr("Cover shape"));
+            let slabels = CoverShape::ALL.map(|(_, label)| tr(label));
+            let mut sidx = CoverShape::ALL
+                .iter()
+                .position(|(s, _)| *s == self.extra.cover_shape)
+                .unwrap_or(1);
+            if ui
+                .in_rect("cover-shape", sb, |ui| {
+                    ui.add(Segmented::new(&mut sidx, &slabels).width(sb.width()))
+                })
+                .changed()
+            {
+                self.extra.cover_shape = CoverShape::ALL[sidx].0;
+                self.save();
+                ui.ctx.request_repaint();
             }
         }
         self.desktop_settings(ui);

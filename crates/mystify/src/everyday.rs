@@ -259,7 +259,7 @@ impl Desk {
         let start = shuffle_at.unwrap_or(0).min(tracks.len().saturating_sub(1));
         let Some(index) = (start..tracks.len())
             .chain(0..start)
-            .find(|&i| tracks[i].is_playable() && !self.snoozed(&tracks[i]) && !self.track_blocked(&tracks[i]))
+            .find(|&i| tracks[i].is_playable() && !self.snoozed(&tracks[i]) && !self.track_blocked(&tracks[i]) && !self.hidden_track(uri, &tracks[i].uri))
         else {
             return;
         };

@@ -36,6 +36,7 @@ pub struct QueueModel {
     pub(crate) revision: u64,
     pub(crate) skip_dj_speech: bool,
     pub(crate) blocked_artists: HashSet<String>,
+    hidden_tracks: HashMap<String, HashSet<String>>,
     pub(crate) mix_context: String,
     pub(crate) blends: HashMap<(String, String), Blend>,
     pub(crate) gapless: bool,
@@ -73,6 +74,7 @@ impl Default for QueueModel {
             revision: 0,
             skip_dj_speech: false,
             blocked_artists: HashSet::new(),
+            hidden_tracks: HashMap::new(),
             mix_context: String::new(),
             blends: HashMap::new(),
             gapless: false,
@@ -117,8 +119,20 @@ impl QueueModel {
         self.blocked_artists = artists.into_iter().collect();
     }
 
+    pub fn set_hidden_tracks(&mut self, tracks: HashMap<String, HashSet<String>>) {
+        self.hidden_tracks = tracks;
+        self.revision = self.revision.wrapping_add(1);
+    }
+
+    pub(crate) fn is_hidden(&self, track: &Track) -> bool {
+        // A playlist search plays under a synthetic context, but keeps its playlist preferences.
+        let context = self.context_uri.strip_prefix("mystify:found:")
+            .map_or(self.context_uri.as_str(), |found| found.split('?').next().unwrap_or(found));
+        self.hidden_tracks.get(context).is_some_and(|tracks| tracks.contains(&track.uri))
+    }
+
     pub(crate) fn is_blocked(&self, track: &Track) -> bool {
-        self.listening.is_snoozed(&track.uri) || track
+        self.is_hidden(track) || self.listening.is_snoozed(&track.uri) || track
             .artists
             .iter()
             .any(|a| !a.uri.is_empty() && self.blocked_artists.contains(&a.uri))
@@ -660,7 +674,10 @@ impl QueueModel {
                     }
                 }
             }
-            if self.repeat == RepeatMode::Context && !self.context_tracks.is_empty() {
+            if self.repeat == RepeatMode::Context && self.context_tracks.iter().any(|track| {
+                track.is_playable() && !self.is_blocked(track)
+                    && !(self.skip_dj_speech && track.narration.is_some())
+            }) {
                 let len = self.context_tracks.len();
                 let start = (time_seed(2) as usize) % len;
                 self.reset_shuffle(start);

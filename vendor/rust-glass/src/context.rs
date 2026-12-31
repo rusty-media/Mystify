@@ -8,7 +8,7 @@ use std::hash::{Hash, Hasher};
 use crate::accessibility::{Access, Action, LayerInfo, Node, Role};
 use crate::animation::{Spring, Spring2d, SpringRect, Tuning};
 use crate::color::Color;
-use crate::geometry::{Rect, Vec2, vec2};
+use crate::geometry::{Insets, Rect, Vec2, vec2};
 use crate::input::{Event, Input, Key};
 use crate::material::Glass;
 use crate::paint::{ImageId, Paint, Painter};
@@ -235,6 +235,9 @@ pub enum HostCommand {
 
 /// Wakes the window from another thread, for example when a download
 /// finishes. Get one from [`Context::waker`]. Cloning is cheap.
+///
+/// On Android, winit drops these between the app going to the background and coming back, and
+/// [`App::woken`](crate::App::woken) does not run then.
 #[derive(Clone)]
 pub struct Waker(pub(crate) std::sync::Arc<dyn Fn() + Send + Sync>);
 
@@ -311,6 +314,12 @@ pub struct Context {
     /// Caret of the focused text field, where an input method shows its
     /// candidates. The field sets it every frame it has focus.
     pub ime_area: Option<Rect>,
+    /// The focused text field, set while `field_sync` is on.
+    pub(crate) field: Option<crate::input::FocusedField>,
+    /// A host that keeps an input method in step with the focused field asks for it here.
+    pub(crate) field_sync: bool,
+    safe_area: Insets,
+    keyboard: f32,
     next_image: u32,
     /// State by id: the value, and the frame and time it was last used.
     states: HashMap<(Id, TypeId), Stored>,
@@ -324,6 +333,8 @@ pub struct Context {
     prev_hits: Vec<Hit>,
     pub(crate) hovered: Option<Id>,
     pub(crate) scroll_target: [Option<Id>; 2],
+    /// The scroll areas of this frame, only kept for a screen reader.
+    pub(crate) pages: Vec<crate::reader::Page>,
     pub(crate) autoscroll: Option<Autoscroll>,
     pub(crate) active: Option<Id>,
     pub(crate) focus: Option<Id>,
@@ -355,8 +366,45 @@ pub struct Context {
     touch_scrolling: bool,
     touch_scroll_target: [Option<Id>; 2],
     touch_vel: Vec2,
+    /// The last steps of the finger, each with the time since the one before.
+    touch_steps: Vec<(f64, f32, Vec2)>,
+    /// When the finger last moved.
+    touch_moved_at: f64,
     touch_coast: Vec2,
     touch_long_pressed: bool,
+}
+
+/// The fastest that a finger throws a page, in points per second. As on Android.
+const MAX_FLING: f32 = 8000.0;
+
+/// How far a thrown page goes in `dt` seconds at `speed`, and its speed after that.
+///
+/// This is how lists of Android glide (`OverScroller`): a hard throw goes far, a light one stops
+/// soon. The way that is left only depends on the speed, so there is nothing else to keep.
+fn glide(speed: f32, dt: f32) -> (f32, f32) {
+    // Its friction, on a screen where a point is 1/160 inch.
+    const REFERENCE: f32 = 0.015 * 9.80665 * 39.37 * 160.0 * 0.84 / 0.35;
+    const RATE: f32 = 2.358_201_8;
+    let rest = RATE * 0.35 * (speed / REFERENCE).powf(1.0 / (RATE - 1.0));
+    let left = (1.0 - dt / rest).max(0.0);
+    (speed * rest / RATE * (1.0 - left.powf(RATE)), speed * left.powf(RATE - 1.0))
+}
+
+#[test]
+fn a_page_glides_as_far_as_on_android() {
+    for (speed, way) in [(500.0, 58.0), (1000.0, 194.0), (2000.0, 647.0), (4000.0, 2157.0), (8000.0, 7187.0)] {
+        // At any frame rate.
+        for dt in [1.0 / 30.0, 1.0 / 60.0, 1.0 / 120.0] {
+            let (mut v, mut at) = (speed, 0.0);
+            while v > 0.0 {
+                let (step, left) = glide(v, dt);
+                assert!(left < v);
+                at += step;
+                v = left;
+            }
+            assert!((at - way).abs() < 1.0 + way * 0.005, "{speed}: {at}, not {way}");
+        }
+    }
 }
 
 /// A widget's state, with the frame and time it was last used.
@@ -425,6 +473,10 @@ impl Context {
             uploads: Vec::new(),
             removed_images: Vec::new(),
             ime_area: None,
+            field: None,
+            field_sync: false,
+            safe_area: Insets::default(),
+            keyboard: 0.0,
             next_image: 1,
             states: HashMap::new(),
             retention: 90.0,
@@ -437,6 +489,7 @@ impl Context {
             prev_hits: Vec::new(),
             hovered: None,
             scroll_target: [None; 2],
+            pages: Vec::new(),
             autoscroll: None,
             active: None,
             focus: None,
@@ -463,6 +516,8 @@ impl Context {
             touch_scrolling: false,
             touch_scroll_target: [None; 2],
             touch_vel: Vec2::ZERO,
+            touch_moved_at: 0.0,
+            touch_steps: Vec::new(),
             touch_coast: Vec2::ZERO,
             touch_long_pressed: false,
         }
@@ -493,6 +548,7 @@ impl Context {
         self.repaint_at = None;
         self.hidden = 0;
         self.ime_area = None;
+        self.field = None;
         self.reveal_rect = None;
         let prev_pointer = self.input.pointer;
         self.input.begin(events, time);
@@ -500,6 +556,7 @@ impl Context {
             self.input.pointer = prev_pointer;
         }
         self.access.nodes.clear();
+        self.pages.clear();
         self.access.requests.clear();
         for e in events {
             if let Event::Access(id, a) = e {
@@ -553,6 +610,7 @@ impl Context {
                 }
             }
         }
+        let gliding = (self.touch_coast, self.touch_scroll_target);
         if self.input.pressed || self.input.secondary_clicked || self.input.middle_clicked || self.input.scroll != Vec2::ZERO {
             self.touch_coast = Vec2::ZERO;
         }
@@ -624,8 +682,17 @@ impl Context {
             self.touch_vel = Vec2::ZERO;
             self.touch_drag_widget = best_sense == Some(Sense::Drag);
             self.touch_scroll_target = self.scroll_target;
+            self.touch_steps.clear();
+            // A finger on a page that glides stops it, and means nothing that is under it.
+            let (glide, of) = gliding;
+            let along = (glide.y.abs() > glide.x.abs()) as usize;
+            if glide.length() > 50.0 && of[along].is_some() && of[along] == self.scroll_target[along] {
+                self.touch_scrolling = true;
+                self.touch_drag_widget = false;
+                self.touch_scroll_target[1 - along] = None;
+            }
         }
-        let touch_axes = [self.touch_scroll_target[0].is_some(), self.touch_scroll_target[1].is_some()];
+        let mut touch_axes = [self.touch_scroll_target[0].is_some(), self.touch_scroll_target[1].is_some()];
         if self.input.touch_active && !self.touch_drag_widget && !self.touch_long_pressed {
             const TOUCH_SLOP: f32 = 8.0;
             const LONG_PRESS_SECS: f64 = 0.50;
@@ -635,13 +702,22 @@ impl Context {
                     || (touch_axes[1] && travel.y.abs() >= TOUCH_SLOP);
                 if !self.touch_scrolling && can_scroll {
                     self.touch_scrolling = true;
+                    // A shelf in a page: only the one that the finger goes along with moves, or
+                    // the other would shake with every unsteady swipe.
+                    if touch_axes == [true; 2] && self.touch_scroll_target[0] != self.touch_scroll_target[1] {
+                        let other = (travel.x.abs() > travel.y.abs()) as usize;
+                        self.touch_scroll_target[other] = None;
+                        touch_axes[other] = false;
+                    }
                     self.active = None;
                     self.drag = None;
                     self.hovered = None;
                     self.scroll_target = self.touch_scroll_target;
+                    // Without the way it took to tell a swipe from a press, which would be a jump.
+                    let past = |t: f32| t.signum() * (t.abs() - TOUCH_SLOP).max(0.0);
                     let init = vec2(
-                        if touch_axes[0] { travel.x } else { 0.0 },
-                        if touch_axes[1] { travel.y } else { 0.0 },
+                        if touch_axes[0] { past(travel.x) } else { 0.0 },
+                        if touch_axes[1] { past(travel.y) } else { 0.0 },
                     );
                     self.input.scroll += init;
                     self.repaint = true;
@@ -656,12 +732,19 @@ impl Context {
                     );
                     if step != Vec2::ZERO {
                         self.input.scroll += step;
+                        self.touch_moved_at = time;
                         if self.dt > 0.0005 {
-                            let inst = vec2(
-                                (step.x / self.dt).clamp(-6000.0, 6000.0),
-                                (step.y / self.dt).clamp(-6000.0, 6000.0),
-                            );
-                            self.touch_vel = self.touch_vel * 0.6 + inst * 0.4;
+                            // Over the last frames: a single one may hold more or fewer
+                            // reports of the finger than its share.
+                            self.touch_steps.retain(|s| time - s.0 < 0.05);
+                            self.touch_steps.push((time, self.dt, step));
+                            let (mut way, mut took) = (Vec2::ZERO, 0.0);
+                            for s in &self.touch_steps {
+                                way += s.2;
+                                took += s.1;
+                            }
+                            let v = way * (1.0 / took);
+                            self.touch_vel = v * (MAX_FLING / v.length().max(MAX_FLING));
                         }
                         self.repaint = true;
                     }
@@ -699,7 +782,8 @@ impl Context {
                 self.hovered = None;
                 self.input.released = false;
                 self.input.down = false;
-                if self.touch_scrolling && self.touch_vel.length() > 60.0 {
+                // A finger that rested before it left does not throw the page.
+                if self.touch_scrolling && self.touch_vel.length() > 60.0 && time - self.touch_moved_at < 0.06 {
                     self.touch_coast = self.touch_vel;
                     self.repaint = true;
                 } else {
@@ -716,9 +800,10 @@ impl Context {
         if !self.input.touch_active && self.touch_coast.length() > 12.0 {
             self.scroll_target = self.touch_scroll_target;
             if self.dt > 0.0 {
-                let step = self.touch_coast * self.dt;
-                self.input.scroll += step;
-                self.touch_coast = self.touch_coast * (-self.dt * 5.2).exp();
+                let (way, left) = glide(self.touch_coast.length(), self.dt);
+                let along = self.touch_coast * (1.0 / self.touch_coast.length());
+                self.input.scroll += along * way;
+                self.touch_coast = along * left;
             }
             if self.touch_coast.length() <= 12.0 {
                 self.touch_coast = Vec2::ZERO;
@@ -838,6 +923,26 @@ impl Context {
     /// something animates. An idle window draws nothing.
     pub fn request_repaint(&mut self) {
         self.repaint = true;
+    }
+    /// How far the window reaches under what the system covers: status and
+    /// navigation bars, a camera cutout, rounded corners. Keep what matters out
+    /// of it. Zero except on Android, and until the first frame there.
+    pub fn safe_area(&self) -> Insets {
+        self.safe_area
+    }
+    /// The height of the on screen keyboard at the bottom of the window, in
+    /// points. Zero while it is hidden, and wherever there is none.
+    pub fn keyboard_height(&self) -> f32 {
+        self.keyboard
+    }
+    /// Sets [`Self::safe_area`] and [`Self::keyboard_height`]. The window host
+    /// does it on Android; a test can do it to see a layout with insets.
+    pub fn set_safe_area(&mut self, safe_area: Insets, keyboard: f32) {
+        if (safe_area, keyboard) != (self.safe_area, self.keyboard) {
+            self.repaint = true;
+        }
+        self.safe_area = safe_area;
+        self.keyboard = keyboard;
     }
     /// Returns `true` if another frame was asked for.
     pub fn wants_repaint(&self) -> bool {
@@ -1215,6 +1320,47 @@ impl Context {
     pub fn grab(&mut self, id: Id) {
         self.active = Some(id);
     }
+    /// Whether to draw the widget behind `r` as pressed. It is [`Response::held`], but on something
+    /// that scrolls a finger has to rest for a moment first, or everything would flash that a
+    /// swipe starts on. A quick tap shows for as long afterwards.
+    pub fn looks_pressed(&mut self, r: &Response) -> bool {
+        const REST: f64 = 0.1;
+        #[derive(Clone)]
+        struct Tapped(f64);
+        let key = r.id.with("tapped");
+        let held_for = self.input.touch_held_for(self.time);
+        let left = if r.held {
+            match held_for {
+                Some(held) if self.touch_scroll_target != [None; 2] => REST - held,
+                _ => return true,
+            }
+        } else if r.clicked && self.input.touch_ended {
+            self.set(key, Tapped(self.time));
+            REST
+        } else {
+            match self.try_get::<Tapped>(key) {
+                Some(at) => REST - (self.time - at.0),
+                None => return false,
+            }
+        };
+        if left > 0.0 {
+            self.request_repaint_after(std::time::Duration::from_secs_f64(left))
+        }
+        (left > 0.0) != r.held
+    }
+    /// Whether a finger scrolls `id` on this axis, or did and the page still coasts.
+    pub(crate) fn touch_scrolls(&self, id: Id, axis: usize) -> bool {
+        self.touch_scroll_target[axis] == Some(id) && (self.touch_scrolling || self.touch_coast != Vec2::ZERO)
+    }
+    /// Ends the glide of a page that has come to its end.
+    pub(crate) fn stop_glide(&mut self) {
+        self.touch_coast = Vec2::ZERO;
+        self.touch_scroll_target = [None; 2];
+    }
+    /// Whether that finger is still down.
+    pub(crate) fn touch_holds(&self, id: Id, axis: usize) -> bool {
+        self.touch_scroll_target[axis] == Some(id) && self.touch_scrolling
+    }
     /// Drops the widget that owns the current press without releasing the
     /// pointer, so a surrounding drag can take over.
     pub fn cancel_press(&mut self) {
@@ -1403,6 +1549,31 @@ impl Context {
                 n.label = label.to_string();
             }
         }
+    }
+
+    /// Changes how `id` was described this frame, such as whether a switch is on.
+    pub fn access_describe(&mut self, id: Id, describe: impl FnOnce(&mut Node)) {
+        if let Some(n) = self.access.nodes.iter_mut().rev().find(|n| n.id == id) {
+            describe(n);
+        }
+    }
+
+    /// Where a layer is, from the back to the front.
+    pub(crate) fn layer_rank(&self, layer: usize) -> (Order, u64, usize) {
+        let l = &self.layers[layer];
+        (l.order, l.z, layer)
+    }
+    pub(crate) fn is_toast(&self, layer: usize) -> bool {
+        self.layers[layer].order == Order::Toast
+    }
+    /// The part of a widget that took input in this frame.
+    pub(crate) fn hit_area(&self, id: Id) -> Option<Rect> {
+        self.hits.iter().find(|h| h.id == id && h.scroll == 0).map(|h| h.rect)
+    }
+    /// The layer that a touch at `p` would reach.
+    pub(crate) fn top_layer_at(&self, p: Vec2) -> Option<usize> {
+        let hits = self.hits.iter().filter(|h| h.scroll == 0 && h.rect.contains(p));
+        hits.map(|h| h.layer).max_by_key(|&l| self.layer_rank(l))
     }
 
     /// Returns the nodes described so far this frame.

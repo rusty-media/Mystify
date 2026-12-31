@@ -1,7 +1,6 @@
 //! Songs found in a playlist, which play on their own.
 use super::*;
 use pages::track_matches_filter;
-use std::rc::Rc;
 
 /// Playback contexts of a search, followed by the list, a question mark and the words.
 const CONTEXT: &str = "mystify:found:";
@@ -18,14 +17,14 @@ impl Desk {
         (self.v.playlist_find_open && !query.is_empty()).then_some(query)
     }
     /// The songs of `order` that match the search, or all of them without one.
-    pub fn list_matches(&self, ctx: &mut Context, tracks: &[Track], order: &Rc<Vec<usize>>) -> Rc<Vec<usize>> {
-        type Matches = (Rc<Vec<usize>>, String, Rc<Vec<usize>>);
+    pub fn list_matches(&self, ctx: &mut Context, tracks: &[Track], order: &Arc<Vec<usize>>) -> Arc<Vec<usize>> {
+        type Matches = (Arc<Vec<usize>>, String, Arc<Vec<usize>>);
         let Some(query) = self.list_query() else { return order.clone() };
         let id = Id::new("playlist-matches");
-        if let Some((.., matches)) = ctx.try_get::<Matches>(id).filter(|(of, q, _)| Rc::ptr_eq(of, order) && q == query) {
+        if let Some((.., matches)) = ctx.try_get::<Matches>(id).filter(|(of, q, _)| Arc::ptr_eq(of, order) && q == query) {
             return matches;
         }
-        let matches = Rc::new(order.iter().copied().filter(|&i| track_matches_filter(&tracks[i], query)).collect::<Vec<_>>());
+        let matches = Arc::new(order.iter().copied().filter(|&i| track_matches_filter(&tracks[i], query)).collect::<Vec<_>>());
         ctx.set(id, (order.clone(), query.to_owned(), matches.clone()));
         matches
     }

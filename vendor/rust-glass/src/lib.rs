@@ -38,6 +38,8 @@
 pub mod accessibility;
 pub mod animation;
 pub mod app;
+#[cfg(target_os = "android")]
+mod android;
 mod clipboard;
 pub mod color;
 pub mod context;
@@ -45,9 +47,12 @@ pub mod geometry;
 pub(crate) mod gpu;
 pub use gpu::hide_unused_nvidia_vulkan;
 mod raster;
+pub mod reader;
 pub mod headless;
 pub mod icon;
+mod ime_sync;
 pub mod input;
+mod insets;
 pub mod material;
 pub mod paint;
 pub mod text;
@@ -61,9 +66,11 @@ pub mod widgets;
 pub mod guide {}
 
 pub use app::{App, FrameInfo, FrameStats, FrameTimes, Options, Quality, WindowIcon, run};
+#[cfg(target_os = "android")]
+pub use app::run_android;
 pub use color::Color;
 pub use context::{Context, Id, Order, Response, Sense, Waker};
-pub use geometry::{Rect, Vec2, rect, vec2};
+pub use geometry::{Insets, Rect, Vec2, rect, vec2};
 pub use icon::Icon;
 pub use material::{Corner, Glass, GlassShape, Material};
 pub use paint::{ImageId, Painter};
@@ -71,6 +78,9 @@ pub use theme::{Surface, Theme};
 pub use ui::{Ui, Widget};
 /// The windowing library rust-glass runs on, for [`App::window_created`].
 pub use winit;
+/// The glue to the Android activity, the type [`run_android`] takes. It is the one winit uses.
+#[cfg(target_os = "android")]
+pub use winit::platform::android::activity::AndroidApp;
 
 /// Everything an app usually needs: `use rust_glass::prelude::*;`
 pub mod prelude {

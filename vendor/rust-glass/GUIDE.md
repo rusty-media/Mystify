@@ -763,6 +763,28 @@ Text fields undo with Ctrl+Z and redo with Ctrl+Shift+Z or Ctrl+Y (Command on ma
 
 Input methods for Chinese, Japanese, Korean and other scripts work in every text field. The text being composed shows underlined at the caret, and the candidate window of the system opens next to it.
 
+## Android
+
+On Android the app is a library that `GameActivity` loads, and the entry point is `android_main`. Call `run_android` once from it, with the `AndroidApp` it was given (`rust_glass::AndroidApp`, the type winit uses):
+
+```ignore
+#[unsafe(no_mangle)]
+fn android_main(android: rust_glass::AndroidApp) {
+    let options = Options { min_size: (320.0, 480.0), ..Options::default() };
+    rust_glass::run_android(android, options, MyApp::default()).ok();
+}
+```
+
+Things that differ from the desktop:
+
+- Android takes the drawing surface away when the app is not in front and gives a new one back, of any size. The window is let go and made again; the GPU, images and glyphs stay. `App::window_dropped` and `App::host_window` mark the two, and `setup` runs only once.
+- `ctx.safe_area()` is how far the window reaches under the status bar, the navigation bar and a cutout, and `ctx.keyboard_height()` how high the keyboard is, in points. Both are zero elsewhere. `ctx.set_safe_area` sets them in a test.
+- Text comes from the keyboard of Android, which keeps its own copy of it and changes letters it has already put in, as Telex does for Vietnamese. The host passes it on as `Event::Field` and `TextEdit` takes it. A field you write yourself can take it with `ctx.input.take_field(id)`.
+- The back button and the back gesture are `Event::Back`, as the mouse back button is. Enter is a key, and the keyboard shows a return key and no action such as Search.
+- `Context::copy_text` and links use the system clipboard and `ACTION_VIEW`.
+- winit hands on no `Waker` wake-ups while the app is paused, so `App::woken` does not run then. Work that has to go on in the background needs a thread of its own.
+- Screen readers are not served: accesskit has no Android adapter in the version used here.
+
 ## Accessibility
 
 Screen readers see every built in widget with its role, name, value and state, and can operate it: press buttons, flip switches, move sliders, pick tabs and segments, and set the text of fields. The tree goes to the platform through [AccessKit](https://accesskit.dev). It is built only while a screen reader listens, so an app without one pays nothing.

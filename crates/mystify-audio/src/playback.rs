@@ -697,7 +697,8 @@ fn on_stream_error(lost: &Arc<AtomicBool>) -> impl FnMut(cpal::Error) + Send + '
 /// Whether this is a test, or the lab on made-up data. Neither may be heard, or disturb what is playing.
 #[cfg(any(test, feature = "lab"))]
 fn silent() -> bool {
-    cfg!(test) || std::env::var_os("MYSTIFY_FIXTURE").is_some()
+    // Android hands the headset buttons only to an app that it hears, so there the lab is not silent.
+    cfg!(test) || !cfg!(target_os = "android") && std::env::var_os("MYSTIFY_FIXTURE").is_some()
 }
 
 /// Something that can take the sound.
@@ -760,6 +761,8 @@ impl Output {
                 }
             })
             .ok_or("audio output device unavailable")?;
+        // Only Windows changes it.
+        #[cfg_attr(not(target_os = "windows"), allow(unused_mut))]
         let mut config = device
             .default_output_config()
             .map_err(|e| format!("default output config: {e}"))?

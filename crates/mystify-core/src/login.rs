@@ -15,6 +15,18 @@ use std::time::Duration;
 mod dpapi;
 #[cfg(target_os = "macos")]
 mod keychain;
+// The tests of the Android scheme run on every system, with a key store of their own.
+#[cfg(any(target_os = "android", test))]
+mod keystore;
+#[cfg(any(target_os = "macos", target_os = "android", test))]
+mod sealed;
+
+#[cfg(any(target_os = "android", test))]
+pub use keystore::{set_key_store, KeyStore};
+
+/// Whether the key to the login file is the system's to refuse. Then a refusal is not an error of
+/// saving: the login is kept in memory and the file stays.
+const KEY_ON_REQUEST: bool = cfg!(any(target_os = "macos", target_os = "android"));
 
 const CLIENT_ID: &str = "65b708073fc0480ea92a077233ca87bd";
 const DEVICE_AUTHORIZE_URL: &str = "https://accounts.spotify.com/oauth2/device/authorize";
@@ -89,17 +101,18 @@ pub fn load_stored_session() -> Option<StoredSession> {
 /// the key to it. The file is still good.
 pub fn saved_login_locked() -> bool {
     let unsaved = UNSAVED.lock().unwrap_or_else(|e| e.into_inner());
-    cfg!(target_os = "macos") && unsaved.is_none() && open_session(&session_path()).is_err()
+    KEY_ON_REQUEST && unsaved.is_none() && open_session(&session_path()).is_err()
 }
 
 /// Asks the system for its key again after it was refused. Until then nothing does, so that one
 /// refusal is not followed by the same question over and over. Waits for the listener's answer.
 pub fn ask_for_key_again() {
     #[cfg(target_os = "macos")]
-    {
-        keychain::ask_again();
-        crate::proxy::reopen();
-    }
+    keychain::ask_again();
+    #[cfg(target_os = "android")]
+    keystore::ask_again();
+    #[cfg(any(target_os = "macos", target_os = "android"))]
+    crate::proxy::reopen();
 }
 
 fn read_session(path: &Path) -> Option<StoredSession> {
@@ -108,11 +121,19 @@ fn read_session(path: &Path) -> Option<StoredSession> {
 
 /// `None` when there is no login in the file, an error when there may be one that cannot be opened.
 fn open_session(path: &Path) -> Result<Option<StoredSession>, SpotifyError> {
+    open_session_with(path, |path| read_private(path), |path, session| write_private(path, session))
+}
+
+fn open_session_with(
+    path: &Path,
+    read: impl FnOnce(&Path) -> Result<(StoredSession, bool), SpotifyError>,
+    write: impl FnOnce(&Path, &StoredSession) -> Result<(), SpotifyError>,
+) -> Result<Option<StoredSession>, SpotifyError> {
     // The error of `read_private` cannot tell: a lost encryption key is "not found" as well.
     if matches!(path.try_exists(), Ok(false)) {
         return Ok(None);
     }
-    let (session, legacy): (StoredSession, bool) = match read_private(path) {
+    let (session, legacy) = match read(path) {
         Err(SpotifyError::Json(_)) => return Ok(None),
         read => read?,
     };
@@ -120,7 +141,7 @@ fn open_session(path: &Path) -> Result<Option<StoredSession>, SpotifyError> {
         return Ok(None);
     }
     if legacy {
-        write_private(path, &session)?;
+        write(path, &session)?;
     }
     Ok(Some(session))
 }
@@ -133,7 +154,9 @@ pub(crate) fn read_private<T: DeserializeOwned>(path: &Path) -> Result<(T, bool)
     return dpapi::decode(bytes);
     #[cfg(target_os = "macos")]
     return keychain::decode(bytes);
-    #[cfg(not(any(windows, target_os = "macos")))]
+    #[cfg(target_os = "android")]
+    return keystore::decode(bytes);
+    #[cfg(not(any(windows, target_os = "macos", target_os = "android")))]
     Ok((serde_json::from_slice(&bytes)?, false))
 }
 
@@ -155,18 +178,29 @@ pub fn save_stored_session(session: &StoredSession) -> Result<(), SpotifyError> 
 pub fn save_new_session(session: &StoredSession) -> Result<bool, SpotifyError> {
     #[cfg(target_os = "macos")]
     keychain::ask_again();
+    #[cfg(target_os = "android")]
+    keystore::ask_again();
     let mut unsaved = UNSAVED.lock().unwrap_or_else(|e| e.into_inner());
     save_or_keep(&session_path(), session, &mut unsaved)
 }
 
 fn save_or_keep(path: &Path, session: &StoredSession, unsaved: &mut Option<StoredSession>) -> Result<bool, SpotifyError> {
+    save_or_keep_with(path, session, unsaved, |session| encrypt(session))
+}
+
+fn save_or_keep_with(
+    path: &Path,
+    session: &StoredSession,
+    unsaved: &mut Option<StoredSession>,
+    encrypt: impl FnOnce(&StoredSession) -> Result<Vec<u8>, SpotifyError>,
+) -> Result<bool, SpotifyError> {
     match encrypt(session) {
         Ok(data) => {
             write_file(path, &data)?;
             *unsaved = None;
             Ok(true)
         }
-        Err(_) if cfg!(target_os = "macos") => {
+        Err(_) if KEY_ON_REQUEST => {
             *unsaved = Some(session.clone());
             Ok(false)
         }
@@ -184,7 +218,9 @@ fn encrypt(value: &impl Serialize) -> Result<Vec<u8>, SpotifyError> {
     return dpapi::encode(value);
     #[cfg(target_os = "macos")]
     return keychain::encode(value);
-    #[cfg(not(any(windows, target_os = "macos")))]
+    #[cfg(target_os = "android")]
+    return keystore::encode(value);
+    #[cfg(not(any(windows, target_os = "macos", target_os = "android")))]
     Ok(serde_json::to_vec_pretty(value)?)
 }
 

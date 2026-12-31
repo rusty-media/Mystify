@@ -8,7 +8,7 @@ use crate::color::Color;
 use crate::context::{Cursor, HostCommand, Response, Sense};
 use crate::geometry::{Rect, vec2};
 use crate::icon::Icon;
-use crate::input::Key;
+use crate::input::{FieldKind, FieldState, FocusedField, Key};
 use crate::material::{Corner, Glass};
 use crate::text::{TextLayout, TextStyle};
 use crate::ui::{Ui, Widget};
@@ -31,6 +31,9 @@ struct Edit {
     anchor: usize,
     scroll: f32,
     blink: f64,
+    /// Text an input method put in and has not settled yet, such as the word Telex is working on.
+    /// It stays part of the text. Any other change ends it.
+    composing: Option<(usize, usize)>,
 }
 
 impl Edit {
@@ -47,6 +50,7 @@ impl Edit {
         };
         self.cursor = fix(self.cursor);
         self.anchor = fix(self.anchor);
+        self.composing = self.composing.map(|(a, b)| (fix(a), fix(b))).filter(|(a, b)| a < b);
     }
     fn replace(&mut self, s: &mut String, with: &str) {
         let (a, b) = self.range();
@@ -219,6 +223,23 @@ impl Widget for TextEdit<'_> {
             r.focused = true;
             e.blink = now;
         }
+        if !r.focused {
+            e.composing = None;
+        }
+        // The input method of Android sets the whole state, and the text can change under it.
+        if r.focused
+            && let Some(f) = ui.ctx.input.take_field(id)
+        {
+            if *self.text != f.text {
+                hist.record(Kind::Other, self.text, &e, now);
+                *self.text = f.text;
+            }
+            (e.anchor, e.cursor, e.composing) = (f.anchor, f.cursor, f.composing);
+            e.clamp(self.text);
+            e.blink = now;
+        }
+        // Anything that moves the caret or changes the text other than the input method ends what it composes.
+        let settled = e.composing.map(|_| (self.text.clone(), e.cursor, e.anchor));
         if let Some(v) = ui.ctx.take_access_text(id) {
             hist.record(Kind::Other, self.text, &e, now);
             *self.text = v;
@@ -353,6 +374,11 @@ impl Widget for TextEdit<'_> {
         }
 
         // The composition is drawn in place of the selection, underlined.
+        if let Some(was) = settled
+            && was != (self.text.clone(), e.cursor, e.anchor)
+        {
+            e.composing = None;
+        }
         let (a, b) = e.range();
         let (sa, sb) = (to_shown(a), to_shown(b));
         let (l, caret, composing) = match &preedit {
@@ -361,7 +387,7 @@ impl Widget for TextEdit<'_> {
                 let at = sa + p.cursor.map_or(p.text.len(), |c| c.1.min(p.text.len()));
                 (ui.layout_text(&s, &st), at, Some((sa, sa + p.text.len())))
             }
-            None => (l, to_shown(e.cursor), None),
+            None => (l, to_shown(e.cursor), e.composing.map(|(a, b)| (to_shown(a), to_shown(b)))),
         };
 
         // Keep the caret visible.
@@ -386,6 +412,19 @@ impl Widget for TextEdit<'_> {
             e.scroll = e.scroll.clamp(0.0, (l.size.x - view).max(0.0));
         }
         ui.ctx.set(id, e);
+        if r.focused && ui.ctx.field_sync {
+            let kind = if self.password {
+                FieldKind::Password
+            } else if multi {
+                FieldKind::Multiline
+            } else if self.icon == Some(Icon::Search) {
+                FieldKind::Search
+            } else {
+                FieldKind::Text
+            };
+            let state = FieldState { text: self.text.clone(), anchor: e.anchor, cursor: e.cursor, composing: e.composing };
+            ui.ctx.field = Some(FocusedField { id, kind, state });
+        }
         if before != *self.text || hist.known.is_none() {
             hist.known = Some(self.text.clone());
         }
@@ -456,7 +495,9 @@ impl Widget for TextEdit<'_> {
         }
         if show_clear {
             let c = vec2(r.rect.max.x - 19.0, r.rect.center().y);
-            let cr = Rect::from_center_size(c, vec2(20.0, 20.0));
+            // Fields as high as a finger needs also get a button of that size.
+            let side = if r.rect.height() >= 48.0 { 48.0 } else { 20.0 };
+            let cr = Rect::from_center_size(c, vec2(side, side));
             let x = ui.interact(id.with("clear"), cr, Sense::Click);
             if let Some(n) = ui.access(x.id, Role::Button, cr) {
                 n.label("Clear text");
@@ -474,7 +515,7 @@ impl Widget for TextEdit<'_> {
             }
             let (bg, fg) = (s.tertiary_color(), if s.darkness() > 0.5 { Color::BLACK } else { Color::WHITE });
             let mut p = ui.painter();
-            p.fill(cr.shrink(1.5), Corner::Capsule, bg);
+            p.fill(Rect::from_center_size(c, vec2(17.0, 17.0)), Corner::Capsule, bg);
             p.icon(c, 12.0, Icon::Close, fg);
         }
         if ui.ctx.theme.focus_ring && f > 0.01 {
@@ -533,6 +574,7 @@ impl Ui<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::geometry::vec2;
 
     #[test]
     fn grapheme_and_word_steps() {
@@ -584,5 +626,79 @@ mod tests {
         assert!(h.step(true, &mut s, &mut e));
         assert!(h.step(true, &mut s, &mut e));
         assert_eq!(s, "abc");
+    }
+
+    /// One frame with a field that edits `text`.
+    fn frame(c: &mut crate::Context, text: &mut String, events: &[crate::input::Event]) -> crate::Id {
+        let mut id = crate::Id(0);
+        let t = c.time + 1.0 / 60.0;
+        c.begin_frame(vec2(400.0, 200.0), 1.0, t, events);
+        crate::widgets::panel::region(c, "main", crate::rect(0.0, 0.0, 400.0, 200.0), |ui| {
+            id = ui.text_edit(text, "hint").id;
+        });
+        c.end_frame();
+        id
+    }
+
+    fn focused_field() -> (crate::Context, String, crate::Id) {
+        use crate::input::Event;
+        let mut c = crate::Context::new();
+        c.field_sync = true;
+        let mut text = String::new();
+        frame(&mut c, &mut text, &[]);
+        let id = frame(&mut c, &mut text, &[Event::Key(Key::Tab)]);
+        (c, text, id)
+    }
+
+    #[test]
+    fn the_focused_field_is_published_only_when_a_host_asks() {
+        let (c, _, id) = focused_field();
+        let f = c.field.as_ref().expect("the focused field");
+        assert_eq!((f.id, f.kind), (id, FieldKind::Text));
+        let mut quiet = crate::Context::new();
+        let mut text = String::new();
+        frame(&mut quiet, &mut text, &[]);
+        frame(&mut quiet, &mut text, &[crate::input::Event::Key(Key::Tab)]);
+        assert!(quiet.field.is_none(), "nobody asked, so no copy of the text");
+    }
+
+    #[test]
+    fn an_input_method_sets_and_changes_the_composed_word() {
+        use crate::input::Event;
+        let (mut c, mut text, id) = focused_field();
+        let set = |text: &str, at: usize, composing| Event::Field(id, FieldState { text: text.into(), anchor: at, cursor: at, composing });
+        frame(&mut c, &mut text, &[set("tieng", 5, Some((0, 5)))]);
+        assert_eq!(text, "tieng");
+        frame(&mut c, &mut text, &[set("tiếng", 7, Some((0, 7)))]);
+        assert_eq!(text, "tiếng", "letters that were in are replaced");
+        let f = c.field.as_ref().unwrap().state.clone();
+        assert_eq!(f, FieldState { text: "tiếng".into(), anchor: 7, cursor: 7, composing: Some((0, 7)) });
+        // Corrected in the middle of the word, and then settled.
+        frame(&mut c, &mut text, &[set("tiềng", 7, Some((0, 7)))]);
+        frame(&mut c, &mut text, &[set("tiềng", 7, None)]);
+        assert_eq!(text, "tiềng");
+        assert_eq!(c.field.as_ref().unwrap().state.composing, None);
+        // A selection and a deletion.
+        frame(&mut c, &mut text, &[Event::Field(id, FieldState { text: "tiềng".into(), anchor: 0, cursor: 7, composing: None })]);
+        let f = &c.field.as_ref().unwrap().state;
+        assert_eq!((f.anchor, f.cursor), (0, 7));
+        frame(&mut c, &mut text, &[set("", 0, None)]);
+        assert_eq!(text, "");
+    }
+
+    #[test]
+    fn typing_or_tapping_ends_the_composition_and_other_fields_are_ignored() {
+        use crate::input::Event;
+        let (mut c, mut text, id) = focused_field();
+        let state = |text: &str, at| FieldState { text: text.into(), anchor: at, cursor: at, composing: Some((0, at)) };
+        frame(&mut c, &mut text, &[Event::Field(id, state("abc", 3))]);
+        assert!(c.field.as_ref().unwrap().state.composing.is_some());
+        frame(&mut c, &mut text, &[Event::Field(crate::Id(1), state("zzz", 3)), Event::Key(Key::Left)]);
+        assert_eq!(text, "abc", "a field that is not this one");
+        assert_eq!(c.field.as_ref().unwrap().state.composing, None, "the caret moved");
+        frame(&mut c, &mut text, &[Event::Field(id, state("abc", 3))]);
+        frame(&mut c, &mut text, &[Event::Text("d".into())]);
+        assert_eq!(text, "abcd");
+        assert_eq!(c.field.as_ref().unwrap().state.composing, None);
     }
 }

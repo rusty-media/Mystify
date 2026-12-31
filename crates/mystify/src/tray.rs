@@ -24,6 +24,9 @@ pub fn wake() {
     if let Some(waker) = WAKER.get() {
         waker.wake()
     }
+    // The window does not hear it while the app is in the background.
+    #[cfg(target_os = "android")]
+    crate::phone::wake();
 }
 
 #[cfg(target_os = "linux")]

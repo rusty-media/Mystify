@@ -27,6 +27,9 @@ struct AssetJson {
 #[derive(Clone, Debug, serde::Deserialize)]
 struct ReleaseJson {
     tag_name: String,
+    /// The page of the release for people.
+    #[serde(default)]
+    html_url: String,
     #[serde(default)]
     assets: Vec<AssetJson>,
 }
@@ -38,6 +41,7 @@ struct UpdateRelease {
     url: String,
     size: u64,
     sha256: String,
+    page: String,
 }
 
 fn parse_version(raw: &str) -> (u32, u32, u32) {
@@ -102,7 +106,11 @@ fn asset_name(version: &str) -> String {
 
 #[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]
 fn asset_name(version: &str) -> String {
-    format!("Mystify-{version}-linux-x86_64")
+    if cfg!(target_os = "android") {
+        format!("Mystify-{version}-android-arm64.apk")
+    } else {
+        format!("Mystify-{version}-linux-x86_64")
+    }
 }
 
 fn http_client(seconds: u64) -> Result<reqwest::blocking::Client, String> {
@@ -142,6 +150,11 @@ fn fetch_latest() -> Result<Option<UpdateRelease>, String> {
         .iter()
         .find(|a| a.name == wanted)
         .ok_or_else(|| format!("release {} has no asset {wanted}", release.tag_name))?;
+    let page = if release.html_url.starts_with("https://") { release.html_url.clone() } else { asset.browser_download_url.clone() };
+    if on_phone() {
+        // The browser downloads it and Android checks who signed it.
+        return Ok(Some(UpdateRelease { version, asset: wanted, url: String::new(), size: asset.size, sha256: String::new(), page }));
+    }
     if asset.size == 0 || asset.size > MAX_UPDATE_BYTES {
         return Err(tr("release asset has an invalid size").into());
     }
@@ -166,6 +179,7 @@ fn fetch_latest() -> Result<Option<UpdateRelease>, String> {
         url: asset.browser_download_url.clone(),
         size: asset.size,
         sha256,
+        page,
     }))
 }
 
@@ -537,8 +551,8 @@ fn stage_update(
     Ok(StagedUpdate {
         install: StagedInstall::ReplaceExe {
             stage,
-            target,
             spawn: target.clone(),
+            target,
             user_desktop: desktop,
         },
         cleanup: true,
@@ -842,7 +856,7 @@ impl Updater {
         if let Some(available) = self.simulated_update.take() {
             tx.send(Ok(available.then(|| UpdateRelease {
                 version: "99.0.0".into(), asset: asset_name("99.0.0"), size: 40_000_000,
-                url: String::new(), sha256: String::new(),
+                url: String::new(), sha256: String::new(), page: "https://example.com/99.0.0".into(),
             }))).unwrap();
             return;
         }
@@ -850,6 +864,11 @@ impl Updater {
             prune_previous();
             let _ = tx.send(fetch_latest());
         });
+    }
+
+    /// The version that is out and its page, for systems where the app cannot replace itself.
+    pub fn newer(&self) -> Option<(&str, &str)> {
+        self.available.as_ref().map(|r| (r.version.as_str(), r.page.as_str()))
     }
 
     /// Version to display in the sidebar update button, unless dismissed or already open.
@@ -980,7 +999,8 @@ impl Updater {
                                 &[("version", &release.version)],
                             );
                             self.available = Some(release.clone());
-                            if !quiet {
+                            // Only Android itself can install an app, so there is nothing to offer.
+                            if !quiet && !on_phone() {
                                 self.offer = Some(release);
                                 self.opened = now;
                                 self.closing_at = None;
@@ -1766,6 +1786,7 @@ mod tests {
             size: 1000,
             url: String::new(),
             sha256: String::new(),
+            page: String::new(),
         });
         assert!(!up.visible(), "quiet discovery must not auto-open the sheet");
         assert_eq!(up.banner_version(""), Some("9.0.0"));

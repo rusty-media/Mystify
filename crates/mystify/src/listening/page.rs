@@ -105,6 +105,8 @@ pub(super) struct Stats {
     pub prev_heard: u64,
     pub prev_plays: u64,
     pub days: BTreeMap<i64, u64>,
+    pub weekday_ms: [u64; 7],
+    pub hour_ms: [u64; 24],
     pub songs: Vec<RankedItem>,
     pub artists: Vec<RankedItem>,
     pub playlists: Vec<RankedItem>,
@@ -115,13 +117,13 @@ pub(super) struct Stats {
     pub past_weeks: Vec<PastWeekSummary>,
 }
 
-fn rank_items<K>(items: HashMap<K, RankedItem>) -> Vec<RankedItem> {
-    // The worst of the five retained results is at the top of the heap. Counts
+fn rank_items<K>(items: HashMap<K, RankedItem>, limit: usize) -> Vec<RankedItem> {
+    // The worst of the retained results is at the top of the heap. Counts
     // descend, with alphabetical titles breaking ties even at the cutoff.
-    let mut top = BinaryHeap::with_capacity(5);
+    let mut top = BinaryHeap::with_capacity(limit);
     for item in items.into_values() {
         let entry = HeapEntry(Reverse(item.count), item.title.clone(), item);
-        if top.len() < 5 {
+        if top.len() < limit {
             top.push(entry);
         } else if let Some(mut last) = top.peek_mut() {
             if entry < *last {
@@ -146,6 +148,14 @@ impl Stats {
                 continue;
             }
             stats.heard += p.heard_ms;
+            let wd = weekday(p.day) as usize;
+            if wd < 7 {
+                stats.weekday_ms[wd] += p.heard_ms;
+            }
+            let hr = (p.minute / 60) as usize;
+            if hr < 24 {
+                stats.hour_ms[hr] += p.heard_ms;
+            }
             let make_song = || RankedItem {
                 uri: p.uri.clone(),
                 title: p.title.clone(),
@@ -206,10 +216,10 @@ impl Stats {
         }
         stats.unique_songs = songs.len();
         stats.unique_artists = artists.len();
-        stats.songs = rank_items(songs);
-        stats.artists = rank_items(artists);
-        stats.playlists = rank_items(playlists);
-        stats.skipped = rank_items(skipped);
+        stats.songs = rank_items(songs, 10);
+        stats.artists = rank_items(artists, 10);
+        stats.playlists = rank_items(playlists, 10);
+        stats.skipped = rank_items(skipped, 10);
         let prev_range = recap::previous_range(period, today);
         let (prev_heard, prev_plays, prev_songs, prev_artists) =
             recap::previous_period_stats(log, &prev_range);
@@ -242,10 +252,11 @@ impl Stats {
                 (tr("Listening time").into(), duration(self.heard)),
                 (tr("Plays").into(), format_count(self.plays)),
             ],
-            artists: self.artists.iter().map(|a| a.title.clone()).collect(),
+            artists: self.artists.iter().take(5).map(|a| a.title.clone()).collect(),
             songs: self
                 .songs
                 .iter()
+                .take(5)
                 .map(|s| (s.title.clone(), s.subtitle.clone()))
                 .collect(),
             accent: accent_color(),
@@ -383,6 +394,7 @@ impl TimelineLayout {
 #[derive(Default)]
 pub(super) struct Page {
     stats_tab: bool,
+    top_ten: bool,
     period: Period,
     calendar: Option<i64>,
     stats: Option<(i64, Period, Arc<Stats>)>,
@@ -506,6 +518,8 @@ impl Clone for Stats {
             prev_heard: self.prev_heard,
             prev_plays: self.prev_plays,
             days: self.days.clone(),
+            weekday_ms: self.weekday_ms,
+            hour_ms: self.hour_ms,
             songs: self.songs.clone(),
             artists: self.artists.clone(),
             playlists: self.playlists.clone(),
@@ -1294,6 +1308,11 @@ impl Desk {
         // Mobile-style Insights shelf.
         self.render_insights_shelf(ui, &stats.insights, missing);
 
+        // Visual activity charts (Daily trend + average line, Time-of-day circles, By day of week).
+        if stats.heard > 0 {
+            render_activity_charts(ui, &stats, period, today);
+        }
+
         let mut shared = None;
         if stats.plays > 0 {
             ui.space(8.);
@@ -1307,6 +1326,31 @@ impl Desk {
             });
         }
         para(ui, tr("Listening time includes skipped songs. Only plays without a skip count toward favorites."));
+
+        let has_more_than_five = stats.artists.len() > 5
+            || stats.songs.len() > 5
+            || stats.playlists.len() > 5
+            || stats.skipped.len() > 5;
+        if has_more_than_five {
+            let toggle_row = row(ui, 34.);
+            let tw = 168.0_f32.min(toggle_row.width());
+            let mut idx = usize::from(self.v.listening.page.top_ten);
+            let labels = [tr("Top 5"), tr("Top 10")];
+            if ui
+                .in_rect("stats-top-limit", sub(toggle_row, 0., 1., tw, 30.), |ui| {
+                    ui.add(Segmented::new(&mut idx, &labels).width(tw))
+                })
+                .changed()
+            {
+                self.v.listening.page.top_ten = idx == 1;
+            }
+            ui.space(4.);
+        }
+        let rank_limit = if self.v.listening.page.top_ten { 10 } else { 5 };
+        let top_artists = &stats.artists[..stats.artists.len().min(rank_limit)];
+        let top_songs = &stats.songs[..stats.songs.len().min(rank_limit)];
+        let top_playlists = &stats.playlists[..stats.playlists.len().min(rank_limit)];
+        let top_skipped = &stats.skipped[..stats.skipped.len().min(rank_limit)];
 
         // Structured 2-column ranked cards with artwork pictures and rank deltas.
         let gap = 12.;
@@ -1347,15 +1391,15 @@ impl Desk {
         pair(
             self,
             ui,
-            (tr("Top artists"), Icon::User, RankKind::Artist, &stats.artists, Some(&stats.artist_deltas)),
-            (tr("Top songs"), Icon::Music, RankKind::Song, &stats.songs, Some(&stats.song_deltas)),
+            (tr("Top artists"), Icon::User, RankKind::Artist, top_artists, Some(&stats.artist_deltas)),
+            (tr("Top songs"), Icon::Music, RankKind::Song, top_songs, Some(&stats.song_deltas)),
             missing,
         );
         pair(
             self,
             ui,
-            (tr("Favorite playlists"), Icon::Heart, RankKind::Playlist, &stats.playlists, None),
-            (tr("Most skipped"), Icon::Forward, RankKind::Skipped, &stats.skipped, None),
+            (tr("Favorite playlists"), Icon::Heart, RankKind::Playlist, top_playlists, None),
+            (tr("Most skipped"), Icon::Forward, RankKind::Skipped, top_skipped, None),
             missing,
         );
 
@@ -1381,6 +1425,290 @@ impl Desk {
             page.timeline_rows = None;
         }
         shared
+    }
+}
+
+fn render_activity_charts(ui: &mut Ui, stats: &Stats, period: Period, today: i64) {
+    let w = ui.available_width();
+    let gap = 12.;
+    let two_col = w >= 720.;
+    ui.space(8.);
+    // Full-width period listening trend chart with horizontal average reference line.
+    let trend_h = 224.;
+    let trend_rect = row(ui, trend_h);
+    render_trend_chart(ui, trend_rect, stats, period, today);
+
+    ui.space(10.);
+    let chart_h = 212.;
+    if two_col {
+        let cw = (w - gap) * 0.5;
+        let area = row(ui, chart_h);
+        render_time_of_day_circles(ui, sub(area, 0., 0., cw, chart_h), &stats.hour_ms);
+        render_weekday_chart(ui, sub(area, cw + gap, 0., cw, chart_h), &stats.weekday_ms);
+    } else {
+        let a1 = row(ui, chart_h);
+        render_time_of_day_circles(ui, a1, &stats.hour_ms);
+        ui.space(8.);
+        let a2 = row(ui, chart_h);
+        render_weekday_chart(ui, a2, &stats.weekday_ms);
+    }
+}
+
+fn render_trend_chart(ui: &mut Ui, area: Rect, stats: &Stats, period: Period, today: i64) {
+    card_frame(ui, area, 16.);
+    let inner = area.shrink(CARD_PAD);
+
+    // Build period buckets: (x_tick_label, tooltip_label, heard_ms)
+    let mut buckets: Vec<(String, String, u64)> = Vec::new();
+    match period {
+        Period::Today => {
+            for hr in 0..24 {
+                let tick = if matches!(hr, 0 | 6 | 12 | 18 | 23) { format!("{hr:02}") } else { String::new() };
+                buckets.push((tick, format!("{hr:02}:00–{:02}:00", (hr + 1) % 24), stats.hour_ms[hr]));
+            }
+        }
+        Period::Week | Period::PastWeek(_) => {
+            let start = match period {
+                Period::PastWeek(m) => m,
+                _ => today - weekday(today),
+            };
+            let names = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+            for i in 0..7 {
+                let day = start + i as i64;
+                let ms = stats.days.get(&day).copied().unwrap_or(0);
+                buckets.push((tr(names[i]).into(), date(day), ms));
+            }
+        }
+        Period::Month => {
+            let (y, m, _) = civil_from_days(today);
+            let first = days_from_civil(y, m, 1);
+            let end = if m == 12 { days_from_civil(y + 1, 1, 1) } else { days_from_civil(y, m + 1, 1) };
+            let count = (end - first).clamp(1, 31) as usize;
+            for i in 0..count {
+                let day = first + i as i64;
+                let dnum = i + 1;
+                let tick = if dnum == 1 || dnum == 8 || dnum == 15 || dnum == 22 || dnum == count {
+                    dnum.to_string()
+                } else {
+                    String::new()
+                };
+                let ms = stats.days.get(&day).copied().unwrap_or(0);
+                buckets.push((tick, date(day), ms));
+            }
+        }
+        Period::Year(y) => {
+            for m in 1..=12 {
+                let first = days_from_civil(y, m, 1);
+                let end = if m == 12 { days_from_civil(y + 1, 1, 1) } else { days_from_civil(y, m + 1, 1) };
+                let ms: u64 = stats.days.range(first..end).map(|(_, &v)| v).sum();
+                let label = tr(recap::short_month(m)).to_owned();
+                buckets.push((label.clone(), format!("{label} {y}"), ms));
+            }
+        }
+    }
+
+    let active_count = buckets.iter().filter(|(_, _, ms)| *ms > 0).count().max(1) as u64;
+    let total_ms: u64 = buckets.iter().map(|(_, _, ms)| *ms).sum();
+    let avg_ms = total_ms / active_count;
+    let peak = buckets.iter().map(|(_, _, ms)| *ms).max().unwrap_or(1).max(1);
+
+    let head = sub(inner, 0., 0., inner.width(), 24.);
+    ui.painter().icon(vec2(head.left() + 10., head.center().y), 16., Icon::Clock, accent_color());
+    text(ui, sub(head, 28., 0., inner.width() * 0.55, 24.), tr("Daily activity"), 15., Weight::Bold, text_color());
+    let avg_text = format!("{}: {}", tr("Daily average"), duration(avg_ms));
+    right(ui, sub(head, inner.width() * 0.45, 0., inner.width() * 0.55, 24.), &avg_text, 12.5, Weight::Medium, muted_color());
+
+    let axis_w = 54.;
+    let plot_left = inner.left();
+    let plot_w = (inner.width() - axis_w - 6.).max(80.);
+    let plot_top = inner.top() + 34.;
+    let plot_bot = inner.bottom() - 22.;
+    let plot_h = (plot_bot - plot_top).max(48.);
+
+    // Horizontal guides + right Y-axis labels (peak, half, 0).
+    for (frac, val) in [(0.0_f32, peak), (0.5, peak / 2), (1.0, 0)] {
+        let y = plot_top + plot_h * frac;
+        ui.painter().fill(rect(plot_left, y, plot_w, 1.), 0., tone(if frac == 1.0 { 0.12 } else { 0.06 }));
+        let lbl = if val == 0 { "0".into() } else { duration(val) };
+        right(ui, rect(plot_left + plot_w + 4., y - 8., axis_w, 16.), &lbl, 11., Weight::Regular, muted_color());
+    }
+
+    let n = buckets.len().max(1);
+    let slot_w = plot_w / n as f32;
+    let bar_w = (slot_w * 0.52).clamp(3., 24.);
+    let max_f = peak as f32;
+    for (i, (tick, tip_name, ms)) in buckets.iter().enumerate() {
+        let cx = plot_left + (i as f32 + 0.5) * slot_w;
+        let frac = (*ms as f32 / max_f).clamp(0., 1.);
+        let bh = if *ms > 0 { (frac * (plot_h - 4.)).max(4.) } else { 2.5 };
+        let bar = rect(cx - bar_w * 0.5, plot_bot - bh, bar_w, bh);
+        let hit_rect = rect(plot_left + i as f32 * slot_w, plot_top, slot_w, inner.bottom() - plot_top);
+        let tip = if *ms > 0 {
+            format!("{tip_name} · {}", duration(*ms))
+        } else {
+            format!("{tip_name} · 0m")
+        };
+        let (r, h) = hit(ui, ("stats-trend-bar", i), hit_rect, &tip);
+        if r.hovered {
+            tooltip(ui.ctx, r.id, hit_rect, &tip);
+        }
+        if *ms > 0 {
+            let top_col = accent_color().lerp(WHITE, 0.20 * h).fade(0.75 + 0.25 * frac);
+            let bot_col = accent_color().fade(0.18 + 0.18 * h);
+            ui.painter().gradient(bar, Corner::Capsule, top_col, bot_col, vec2(0., 1.));
+        } else {
+            ui.painter().fill(bar, Corner::Capsule, tone(0.08));
+        }
+        if !tick.is_empty() {
+            let tw = slot_w.max(30.);
+            let lx = (cx - tw * 0.5).clamp(plot_left, plot_left + plot_w - tw);
+            center(ui, rect(lx, plot_bot + 4., tw, 18.), tick, 11., Weight::Regular, muted_color());
+        }
+    }
+
+    // Crisp horizontal average reference line over the bars.
+    if avg_ms > 0 {
+        let avg_y = (plot_bot - (avg_ms as f32 / max_f).clamp(0., 1.) * (plot_h - 4.)).clamp(plot_top + 6., plot_bot - 6.);
+        ui.painter().fill(rect(plot_left, avg_y, plot_w, 2.), 1., text_color().fade(0.82));
+        let badge = duration(avg_ms);
+        let bw = ui.ctx.measure(&badge, 10.5, Weight::Bold).x + 12.;
+        let pill = rect(plot_left + plot_w - bw, avg_y - 19., bw, 17.);
+        ui.painter().fill(pill, Corner::Capsule, text_color().fade(0.14));
+        center(ui, pill, &badge, 10.5, Weight::Bold, text_color());
+    }
+}
+
+fn render_time_of_day_circles(ui: &mut Ui, area: Rect, hour_ms: &[u64; 24]) {
+    card_frame(ui, area, 16.);
+    let inner = area.shrink(CARD_PAD);
+    let morning: u64 = (6..12).map(|h| hour_ms[h]).sum();
+    let afternoon: u64 = (12..18).map(|h| hour_ms[h]).sum();
+    let evening: u64 = (18..22).map(|h| hour_ms[h]).sum();
+    let night: u64 = (22..24).chain(0..6).map(|h| hour_ms[h]).sum();
+    let buckets = [
+        (tr("Morning"), "06:00–12:00", morning),
+        (tr("Afternoon"), "12:00–18:00", afternoon),
+        (tr("Evening"), "18:00–22:00", evening),
+        (tr("Night"), "22:00–06:00", night),
+    ];
+    let peak_idx = buckets
+        .iter()
+        .enumerate()
+        .max_by_key(|(_, (_, _, ms))| *ms)
+        .map_or(0, |(i, _)| i);
+    let peak_ms = buckets[peak_idx].2.max(1);
+
+    let head = sub(inner, 0., 0., inner.width(), 24.);
+    ui.painter().icon(vec2(head.left() + 10., head.center().y), 16., Icon::Clock, accent_color());
+    text(ui, sub(head, 28., 0., inner.width() * 0.55, 24.), tr("Time of day"), 15., Weight::Bold, text_color());
+    if buckets[peak_idx].2 > 0 {
+        right(ui, sub(head, inner.width() * 0.45, 0., inner.width() * 0.55, 24.), buckets[peak_idx].0, 12.5, Weight::Bold, accent_color());
+    }
+
+    let body_top = inner.top() + 34.;
+    let body_bot = inner.bottom() - 22.;
+    let cy = (body_top + body_bot) * 0.5;
+    let slot_w = inner.width() / 4.;
+    let max_d = (slot_w * 0.92).min(body_bot - body_top).clamp(48., 116.);
+    let min_d = (max_d * 0.48).max(34.);
+
+    for (i, (name, hours, ms)) in buckets.iter().enumerate() {
+        let cx = inner.left() + (i as f32 + 0.5) * slot_w;
+        let is_peak = i == peak_idx && *ms > 0;
+        let frac = (*ms as f32 / peak_ms as f32).clamp(0., 1.).sqrt();
+        let d = if *ms > 0 { min_d + (max_d - min_d) * frac } else { min_d };
+        let circle = Rect::from_center_size(vec2(cx, cy), Vec2::splat(d));
+        let hit_rect = rect(inner.left() + i as f32 * slot_w, body_top, slot_w, inner.bottom() - body_top);
+        let tip = format!("{name} ({hours}) · {}", if *ms > 0 { duration(*ms) } else { "0m".into() });
+        let (r, h) = hit(ui, ("stats-tod-circle", i), hit_rect, &tip);
+        if r.hovered {
+            tooltip(ui.ctx, r.id, hit_rect, &tip);
+        }
+        let fill = if *ms == 0 {
+            tone(0.05)
+        } else if is_peak {
+            accent_color().fade(0.28 + 0.12 * h)
+        } else {
+            accent_color().fade(0.10 + 0.12 * frac + 0.08 * h)
+        };
+        ui.painter().fill(circle, Corner::Capsule, fill);
+        if is_peak {
+            ui.painter().stroke(circle, Corner::Capsule, 2.2, accent_color().lerp(WHITE, 0.15 * h));
+        } else if *ms > 0 {
+            ui.painter().stroke(circle, Corner::Capsule, 1., accent_color().fade(0.30));
+        }
+        let val_text = if *ms >= 60_000 {
+            duration(*ms)
+        } else if *ms > 0 {
+            format_ms(*ms)
+        } else {
+            "0m".into()
+        };
+        center(
+            ui,
+            circle,
+            &val_text,
+            if is_peak { 13. } else { 11.5 },
+            if is_peak { Weight::Bold } else { Weight::Medium },
+            if *ms > 0 { text_color() } else { muted_color() },
+        );
+        center(
+            ui,
+            rect(inner.left() + i as f32 * slot_w, body_bot + 2., slot_w, 18.),
+            name,
+            11.5,
+            if is_peak { Weight::Bold } else { Weight::Regular },
+            if is_peak { text_color() } else { muted_color() },
+        );
+    }
+}
+
+fn render_weekday_chart(ui: &mut Ui, area: Rect, weekday_ms: &[u64; 7]) {
+    card_frame(ui, area, 16.);
+    let inner = area.shrink(CARD_PAD);
+    let head = sub(inner, 0., 0., inner.width(), 24.);
+    ui.painter().icon(vec2(head.left() + 10., head.center().y), 16., Icon::Calendar, accent_color());
+    text(ui, sub(head, 28., 0., inner.width() - 96., 24.), tr("By day of week"), 15., Weight::Bold, text_color());
+    let peak = weekday_ms.iter().copied().max().unwrap_or(0);
+    if peak > 0 {
+        right(ui, sub(head, inner.width() - 92., 0., 92., 24.), &duration(peak), 12., Weight::Medium, muted_color());
+    }
+    let plot_top = inner.top() + 34.;
+    let plot_bot = inner.bottom() - 22.;
+    let plot_h = (plot_bot - plot_top).max(40.);
+    // Subtle baseline & midpoint guides.
+    ui.painter().fill(rect(inner.left(), plot_bot, inner.width(), 1.), 0., tone(0.10));
+    ui.painter().fill(rect(inner.left(), plot_top + plot_h * 0.5, inner.width(), 1.), 0., tone(0.05));
+    let names = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+    let slot_w = inner.width() / 7.;
+    let bar_w = (slot_w * 0.52).clamp(10., 32.);
+    let max_f = peak.max(1) as f32;
+    for (i, &ms) in weekday_ms.iter().enumerate() {
+        let cx = inner.left() + (i as f32 + 0.5) * slot_w;
+        let frac = (ms as f32 / max_f).clamp(0., 1.);
+        let bh = if ms > 0 { (frac * (plot_h - 6.)).max(5.) } else { 3. };
+        let bar = rect(cx - bar_w * 0.5, plot_bot - bh, bar_w, bh);
+        let hit_rect = rect(inner.left() + i as f32 * slot_w, plot_top, slot_w, inner.bottom() - plot_top);
+        let day_label = tr(names[i]);
+        let tip = if ms > 0 {
+            format!("{day_label} · {}", duration(ms))
+        } else {
+            format!("{day_label} · 0m")
+        };
+        let (r, h) = hit(ui, ("stats-wd-bar", i), hit_rect, &tip);
+        if r.hovered {
+            tooltip(ui.ctx, r.id, hit_rect, &tip);
+        }
+        let is_peak = ms > 0 && ms == peak;
+        let color = if ms == 0 {
+            tone(0.08)
+        } else if is_peak {
+            accent_color().lerp(WHITE, 0.14 * h)
+        } else {
+            accent_color().fade(0.45 + 0.35 * frac + 0.15 * h)
+        };
+        ui.painter().fill(bar, 6., color);
+        center(ui, rect(inner.left() + i as f32 * slot_w, plot_bot + 4., slot_w, 18.), day_label, 11.5, if is_peak { Weight::Bold } else { Weight::Regular }, if is_peak { text_color() } else { muted_color() });
     }
 }
 
@@ -1638,8 +1966,13 @@ mod tests {
             let mut expected: Vec<_> = items.values().map(|v| (v.title.clone(), v.count)).collect();
             expected.sort_unstable_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
             expected.truncate(5);
-            let actual: Vec<_> = rank_items(items).into_iter().map(|v| (v.title, v.count)).collect();
+            let actual: Vec<_> = rank_items(items.clone(), 5).into_iter().map(|v| (v.title, v.count)).collect();
             assert_eq!(actual, expected);
+            let mut expected10: Vec<_> = items.values().map(|v| (v.title.clone(), v.count)).collect();
+            expected10.sort_unstable_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+            expected10.truncate(10);
+            let actual10: Vec<_> = rank_items(items, 10).into_iter().map(|v| (v.title, v.count)).collect();
+            assert_eq!(actual10, expected10);
         }
     }
 
@@ -1682,6 +2015,9 @@ mod tests {
         assert_eq!(stats.playlists[0].title, "Morning walk");
         assert_eq!(stats.playlists[0].uri, "spotify:playlist:example");
         assert_eq!(stats.playlists[0].count, 1);
+        assert_eq!(stats.weekday_ms[0], 40_000);
+        assert_eq!(stats.weekday_ms[1..].iter().sum::<u64>(), 0);
+        assert_eq!(stats.hour_ms.iter().sum::<u64>(), 40_000);
         let picture = stats.picture(Period::Year(2024), today);
         assert_eq!((picture.title.as_str(), &picture.songs[0]), ("2024", &("Étude".into(), "Player".into())));
         for query in ["ÉTud", "play", "WALK"] {

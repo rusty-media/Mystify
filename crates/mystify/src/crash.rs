@@ -477,8 +477,9 @@ pub fn open_logs_folder() {
     flush_session_log();
     let dir = logs_dir();
     let _ = std::fs::create_dir_all(&dir);
-    let debug_log = dir.join("debug.log");
-    let session_log = dir.join("session.log");
+    #[cfg(any(windows, target_os = "macos"))]
+    let (debug_log, session_log) = (dir.join("debug.log"), dir.join("session.log"));
+    #[cfg(any(windows, target_os = "macos"))]
     let target = if debug_log.is_file() {
         debug_log
     } else if session_log.is_file() {
@@ -540,6 +541,8 @@ impl log::Log for MystifyLogger {
             return;
         }
         let target = short_target(record.target());
+        #[cfg(target_os = "android")]
+        crate::phone::echo(record);
         let msg = format!("{}", record.args());
         match record.level() {
             log::Level::Error => record_error_owned(&format!("log/{target}"), &msg),

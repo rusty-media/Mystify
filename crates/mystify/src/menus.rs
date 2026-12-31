@@ -14,6 +14,19 @@ pub struct MenuExit {
     confirmed: bool,
 }
 
+#[derive(Clone, Debug)]
+pub struct ImportDraft {
+    pub path: std::path::PathBuf,
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    pub description: String,
+    pub duration_ms: u64,
+    pub is_explicit: bool,
+    pub cover_bytes: Option<Arc<Vec<u8>>>,
+    pub cover_art: ImageSet,
+}
+
 #[derive(Clone)]
 pub enum Menu {
     ShuffleStyle,
@@ -63,6 +76,11 @@ pub enum Menu {
         saving: bool,
         error: bool,
     },
+    /// Official-style modal for importing up to 10 local audio files to Spotify's cloud.
+    ImportModal {
+        items: Vec<ImportDraft>,
+        index: usize,
+    },
 }
 impl Menu {
     pub fn track(t: Track, src: Option<(String, String)>) -> Self {
@@ -86,7 +104,7 @@ impl Menu {
     }
     /// A box in the middle of the window, in place of a list of actions. Signing out has its own.
     fn is_dialog(&self) -> bool {
-        matches!(self, Edit { .. } | Delete(..) | RemoveDownload(..) | PlaylistAdd(..) | Clear | ProfileEdit { .. } | Message { .. })
+        matches!(self, Edit { .. } | Delete(..) | RemoveDownload(..) | PlaylistAdd(..) | Clear | ProfileEdit { .. } | ImportModal { .. } | Message { .. })
     }
     fn key(&self) -> String {
         match self {
@@ -114,6 +132,7 @@ impl Menu {
             Clear => "clear".into(),
             Profile { username, .. } => format!("profile:{username}"),
             ProfileEdit { username, .. } => format!("profile-edit:{username}"),
+            ImportModal { .. } => "import-modal".into(),
         }
     }
     pub fn same_target(&self, other: &Self) -> bool {
@@ -290,6 +309,8 @@ enum Do {
     Snooze(u64),
     FavoriteArtist(String, String),
     Queue(bool),
+    /// Look the local song up, then write what is found into the file.
+    FixLocal(Box<Track>),
     Edit(String),
     Pin(String, bool),
     Sleep(SleepChoice),
@@ -316,6 +337,9 @@ enum Do {
         pick: bool,
     },
     ExportCancel,
+    PickImportAudio,
+    ImportLocal(Track),
+    DeleteImported(String, String),
     SelectTracks(String),
     EditProfile(String),
     CopyProfile(String),
@@ -344,7 +368,10 @@ fn profile_link(username: &str) -> String {
     format!("https://open.spotify.com/user/{user}?si={si:016x}")
 }
 
-const ROW_H: f32 = 38.;
+/// A row of a menu. A finger needs more room than a mouse.
+fn row_h() -> f32 {
+    if on_phone() { 48. } else { 38. }
+}
 const DIVIDER_H: f32 = 9.;
 const MENU_PAD: f32 = 10.;
 const DIALOG_PAD: f32 = 22.;
@@ -355,6 +382,20 @@ enum PickAction {
     OpenFolder(LibraryItem),
     Add(LibraryItem, Track),
     Create(Track),
+}
+
+/// On phones menus come from the lower edge, and dialogs keep clear of the keyboard.
+fn phone_area(ctx: &Context, size: Vec2, dialog: bool) -> Rect {
+    let safe = ctx.safe_area();
+    let low = ctx.screen.bottom() - ctx.keyboard_height().max(safe.bottom) - 8.;
+    let room = Rect { min: vec2(safe.left + 8., safe.top + 8.), max: vec2(ctx.screen.right() - safe.right - 8., low) };
+    let wide = room.width().min(if dialog { size.x } else { 560. });
+    let high = size.y.min(room.height());
+    if dialog {
+        Rect::from_center_size(room.center(), vec2(wide, high))
+    } else {
+        rect(room.center().x - wide / 2., low - high, wide, high)
+    }
 }
 
 impl Desk {
@@ -424,6 +465,9 @@ impl Desk {
     /// Dialogs sit in the middle of the window, menus where they were opened.
     fn menu_area(&self, ctx: &mut Context, m: &Menu, entries: &[Entry]) -> Rect {
         let size = Self::menu_size(ctx, m, entries);
+        if on_phone() {
+            return phone_area(ctx, size, m.is_dialog() || matches!(m, Logout));
+        }
         if m.is_dialog() || matches!(m, Logout) {
             Rect::from_center_size(ctx.screen.center(), size)
         } else {
@@ -432,7 +476,9 @@ impl Desk {
     }
     fn menu_size(ctx: &mut Context, m: &Menu, entries: &[Entry]) -> Vec2 {
         let dialog = m.is_dialog();
-        let w = if matches!(m, ProfileEdit { .. }) {
+        let w = if matches!(m, ImportModal { .. }) {
+            580.
+        } else if matches!(m, ProfileEdit { .. }) {
             448.
         } else if matches!(m, Message { sections, buttons, .. } if !sections.is_empty() || !buttons.is_empty()) {
             520.
@@ -460,13 +506,14 @@ impl Desk {
         let content: f32 = entries
             .iter()
             .enumerate()
-            .map(|(i, e)| ROW_H + if i > 0 && e.divider { DIVIDER_H } else { 0. })
+            .map(|(i, e)| row_h() + if i > 0 && e.divider { DIVIDER_H } else { 0. })
             .sum();
         let h = match m {
-            Edit { uri, folder, .. } if !uri.is_empty() && !*folder => 300.,
-            Edit { .. } => 200.,
+            Edit { uri, folder, .. } if !uri.is_empty() && !*folder => 300. + 2. * (finger(39.) - 39.),
+            Edit { .. } => 200. + 2. * (finger(39.) - 39.),
             ProfileEdit { .. } => 330.,
-            Delete(..) | RemoveDownload(..) | PlaylistAdd(..) | Clear => 206.,
+            ImportModal { items, .. } => if items.is_empty() { 340. } else { 446. },
+            Delete(..) | RemoveDownload(..) | PlaylistAdd(..) | Clear => 206. + finger(39.) - 39.,
             TrackColumns => 252.,
             // About as much as the text needs. The rest scrolls.
             Message { body, sections, progress, .. } => {
@@ -627,6 +674,7 @@ impl Desk {
                     }
                     Delete(..) | RemoveDownload(..) | Clear => selected = self.confirm_dialog(ui, a, &m, &mut close),
                     ProfileEdit { .. } => self.profile_dialog(ui, &mut m, &mut close),
+                    ImportModal { .. } => self.import_dialog(ui, &mut m, &mut close),
                     TrackColumns => self.track_columns_menu(ui),
                     _ => rows = menu_rows(ui, entries),
                 }
@@ -732,7 +780,7 @@ impl Desk {
         }
         let order = self.extra.track_columns.ordered();
         for (idx, col) in order.into_iter().enumerate() {
-            let b = row(ui, ROW_H);
+            let b = row(ui, row_h());
             let visible = self.extra.track_columns.is_visible(col);
             let left_btn = sub(b, b.width() - 56., (b.height() - 24.) * 0.5, 24., 24.);
             let right_btn = sub(b, b.width() - 28., (b.height() - 24.) * 0.5, 24., 24.);
@@ -831,7 +879,7 @@ impl Desk {
             0.,
             tone(0.09),
         );
-        let b = row(ui, ROW_H);
+        let b = row(ui, row_h());
         let can_reset = !self.extra.track_columns.is_default();
         if can_reset {
             let (r, hv) = hit(ui, "col-reset", b, tr("Reset columns"));
@@ -853,7 +901,7 @@ impl Desk {
                     item.left() + 42.,
                     item.top(),
                     (item.width() - 56.).max(20.),
-                    ROW_H,
+                    row_h(),
                 ),
                 tr("Reset columns"),
                 14.5,
@@ -875,7 +923,7 @@ impl Desk {
             );
             text(
                 ui,
-                rect(b.left() + 42., b.top(), (b.width() - 56.).max(20.), ROW_H),
+                rect(b.left() + 42., b.top(), (b.width() - 56.).max(20.), row_h()),
                 tr("Reset columns"),
                 14.5,
                 Weight::Medium,
@@ -927,7 +975,7 @@ fn menu_rows(ui: &mut Ui, entries: Vec<Entry>) -> Rows {
                     tone(0.09),
                 );
             }
-            let b = row(ui, ROW_H);
+            let b = row(ui, row_h());
             if !ui.clip.intersects(&b) {
                 continue;
             }
@@ -973,7 +1021,7 @@ fn menu_rows(ui: &mut Ui, entries: Vec<Entry>) -> Rows {
                         label_right - tw - 4.,
                         item.top(),
                         tw + 4.,
-                        ROW_H,
+                        row_h(),
                     ),
                     hint,
                     12.5,
@@ -988,14 +1036,15 @@ fn menu_rows(ui: &mut Ui, entries: Vec<Entry>) -> Rows {
                     item.left() + 42.,
                     item.top(),
                     (label_right - item.left() - 42.).max(20.),
-                    ROW_H,
+                    row_h(),
                 ),
                 &entry.label,
                 14.5,
                 Weight::Medium,
                 text_color,
             );
-            if r.hovered {
+            // A finger that rests on a row does not ask for what is behind it.
+            if r.hovered && !on_phone() {
                 if let Some(kind) = entry.submenu.clone() {
                     rows.open = Some((kind, b));
                 } else if entry.action.is_some() {

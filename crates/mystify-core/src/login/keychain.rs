@@ -1,9 +1,7 @@
+use super::sealed::{self, generate_key, Format, Key, KEY_LEN};
 use super::SpotifyError;
-use base64::{engine::general_purpose::STANDARD, Engine};
-use ring::aead::{Aad, LessSafeKey, Nonce, UnboundKey, AES_256_GCM, NONCE_LEN};
-use ring::rand::{SecureRandom, SystemRandom};
 use security_framework::passwords::{generic_password, set_generic_password, PasswordOptions};
-use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use serde::{de::DeserializeOwned, Serialize};
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
 use zeroize::Zeroizing;
@@ -11,90 +9,20 @@ use zeroize::Zeroizing;
 const SERVICE: &str = "com.stopify.Stopify";
 #[cfg(not(test))]
 const ACCOUNT: &str = "session-key-v1";
-const AAD: &[u8] = b"stopify-session-keychain-v1";
-const KEY_LEN: usize = 32;
+// What the first versions wrote, and every file since then has to open with.
+const FORMAT: Format = Format { field: "keychain_v1", aad: b"stopify-session-keychain-v1" };
 const ERR_SEC_ITEM_NOT_FOUND: i32 = -25300;
-
-#[derive(Serialize, Deserialize)]
-#[serde(untagged)]
-enum PrivateFile<T> {
-    Protected {
-        keychain_v1: String,
-    },
-    #[serde(skip_serializing)]
-    Legacy(T),
-}
 
 pub(super) fn encode<T: Serialize>(value: &T) -> Result<Vec<u8>, SpotifyError> {
     let key = load_key(true)?;
-    let mut buffer = Zeroizing::new(serde_json::to_vec(value)?);
-    let mut nonce_bytes = [0u8; NONCE_LEN];
-    SystemRandom::new()
-        .fill(&mut nonce_bytes)
-        .map_err(|_| io::Error::other("failed to generate session nonce"))?;
-    let cipher = make_cipher(&key)?;
-    cipher
-        .seal_in_place_append_tag(
-            Nonce::assume_unique_for_key(nonce_bytes),
-            Aad::from(AAD),
-            &mut *buffer,
-        )
-        .map_err(|_| io::Error::other("failed to encrypt session"))?;
-
-    let mut payload = Vec::with_capacity(NONCE_LEN + buffer.len());
-    payload.extend_from_slice(&nonce_bytes);
-    payload.extend_from_slice(&buffer);
-
-    Ok(serde_json::to_vec(&PrivateFile::<T>::Protected {
-        keychain_v1: STANDARD.encode(&payload),
-    })?)
+    sealed::encode(&FORMAT, value, &key)
 }
 
 pub(super) fn decode<T: DeserializeOwned>(bytes: Vec<u8>) -> Result<(T, bool), SpotifyError> {
-    let bytes = Zeroizing::new(bytes);
-    match serde_json::from_slice(&bytes)? {
-        PrivateFile::Protected { keychain_v1 } => {
-            let mut payload = Zeroizing::new(
-                STANDARD
-                    .decode(keychain_v1)
-                    .map_err(|_| io::Error::from(io::ErrorKind::InvalidData))?,
-            );
-            let min_len = NONCE_LEN + AES_256_GCM.tag_len();
-            if payload.len() < min_len {
-                return Err(io::Error::from(io::ErrorKind::InvalidData).into());
-            }
-            let key = load_key(false)?;
-            let mut nonce_bytes = [0u8; NONCE_LEN];
-            nonce_bytes.copy_from_slice(&payload[..NONCE_LEN]);
-            let cipher = make_cipher(&key)?;
-            let plaintext = cipher
-                .open_in_place(
-                    Nonce::assume_unique_for_key(nonce_bytes),
-                    Aad::from(AAD),
-                    &mut payload[NONCE_LEN..],
-                )
-                .map_err(|_| io::Error::from(io::ErrorKind::InvalidData))?;
-            Ok((serde_json::from_slice(plaintext)?, false))
-        }
-        PrivateFile::Legacy(value) => Ok((value, true)),
-    }
+    sealed::decode(&FORMAT, bytes, || load_key(false))
 }
 
-fn make_cipher(key: &[u8; KEY_LEN]) -> io::Result<LessSafeKey> {
-    let unbound = UnboundKey::new(&AES_256_GCM, key)
-        .map_err(|_| io::Error::other("failed to initialize session cipher"))?;
-    Ok(LessSafeKey::new(unbound))
-}
-
-fn generate_key() -> io::Result<Zeroizing<[u8; KEY_LEN]>> {
-    let mut key = Zeroizing::new([0u8; KEY_LEN]);
-    SystemRandom::new()
-        .fill(&mut *key)
-        .map_err(|_| io::Error::other("failed to generate session key"))?;
-    Ok(key)
-}
-
-fn read_keychain_key(service: &str, account: &str) -> io::Result<Option<Zeroizing<[u8; KEY_LEN]>>> {
+fn read_keychain_key(service: &str, account: &str) -> io::Result<Option<Key>> {
     let options = PasswordOptions::new_generic_password(service, account);
     match generic_password(options) {
         Ok(raw) => {
@@ -134,7 +62,7 @@ pub(super) fn ask_again() {
 }
 
 #[cfg(not(test))]
-fn load_key(create_if_missing: bool) -> io::Result<Zeroizing<[u8; KEY_LEN]>> {
+fn load_key(create_if_missing: bool) -> io::Result<Key> {
     use std::sync::Mutex;
 
     static KEY_CACHE: Mutex<Option<Zeroizing<[u8; KEY_LEN]>>> = Mutex::new(None);
@@ -173,7 +101,7 @@ thread_local! {
 }
 
 #[cfg(test)]
-fn load_key(create_if_missing: bool) -> io::Result<Zeroizing<[u8; KEY_LEN]>> {
+fn load_key(create_if_missing: bool) -> io::Result<Key> {
     if TEST_REFUSED.get() {
         return Err(io::ErrorKind::PermissionDenied.into());
     }
@@ -198,6 +126,7 @@ fn load_key(create_if_missing: bool) -> io::Result<Zeroizing<[u8; KEY_LEN]>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use base64::{engine::general_purpose::STANDARD, Engine};
     use crate::login::{open_session, read_session, rotate_session, save_or_keep, write_private, StoredSession};
     use std::{fs, path::Path};
 
@@ -397,6 +326,27 @@ mod tests {
         // A full or read-only disk is another matter, and is reported.
         assert!(save_or_keep(&path.join("below/a-file.json"), &new, &mut unsaved).is_err());
         assert!(unsaved.is_none());
+    }
+
+    #[test]
+    fn the_file_is_what_the_first_versions_wrote() {
+        use ring::aead::{Aad, LessSafeKey, Nonce, UnboundKey, AES_256_GCM};
+        // Made here by hand, from the text that the files were always authenticated with.
+        let (key, nonce) = ([6u8; KEY_LEN], [3u8; 12]);
+        let mut sealed = serde_json::to_vec(&example()).unwrap();
+        LessSafeKey::new(UnboundKey::new(&AES_256_GCM, &key).unwrap())
+            .seal_in_place_append_tag(Nonce::assume_unique_for_key(nonce), Aad::from(b"stopify-session-keychain-v1"), &mut sealed)
+            .unwrap();
+        let file = format!(r#"{{"keychain_v1":"{}"}}"#, STANDARD.encode([nonce.to_vec(), sealed].concat()));
+        reset_test_key(Some(key));
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("session.json");
+        fs::write(&path, &file).unwrap();
+        assert_eq!(read_session(&path).unwrap().refresh_token, example().refresh_token);
+        assert_eq!(fs::read_to_string(&path).unwrap(), file);
+        // And what is written has the same shape: one field, compact.
+        let written = String::from_utf8(encode(&example()).unwrap()).unwrap();
+        assert!(written.starts_with(r#"{"keychain_v1":""#) && written.ends_with(r#""}"#), "{written}");
     }
 
     #[test]

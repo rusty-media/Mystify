@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 12 and newer. The login and its key stay on this phone: the key lives in this phone's
+     Keystore, so a copy of the login on another phone could never be opened anyway. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="file" path="keyvault" />
+        <exclude domain="file" path="mystify/session.json" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="file" path="keyvault" />
+        <exclude domain="file" path="mystify/session.json" />
+    </device-transfer>
+</data-extraction-rules>

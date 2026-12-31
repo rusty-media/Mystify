@@ -1,7 +1,7 @@
 //! Local shortcuts and transient state shared by the library, menus and player.
 use super::*;
 use changes::Change;
-use std::{rc::Rc, sync::Weak};
+use std::sync::Weak;
 
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
@@ -40,7 +40,7 @@ pub struct View {
     pub highlight: Option<(String, usize, f64)>,
     pub lyrics: LyricSearch,
     stats: Option<(Weak<Page>, String)>,
-    artist_likes: Option<Rc<ArtistLikes>>,
+    artist_likes: Option<Arc<ArtistLikes>>,
 }
 
 /// Indices into Liked Songs, in collection order. A weak reference keeps the cache valid
@@ -72,7 +72,7 @@ impl ArtistLikes {
 }
 
 impl View {
-    pub fn artist_likes(&mut self, artist: &str, page: &Arc<Page>) -> Option<Rc<ArtistLikes>> {
+    pub fn artist_likes(&mut self, artist: &str, page: &Arc<Page>) -> Option<Arc<ArtistLikes>> {
         if artist.is_empty() {
             return None;
         }
@@ -99,7 +99,7 @@ impl View {
                 releases.insert(&album.uri);
             }
         }
-        let likes = Rc::new(ArtistLikes {
+        let likes = Arc::new(ArtistLikes {
             source,
             artist: artist.into(),
             name,

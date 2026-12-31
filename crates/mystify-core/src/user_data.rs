@@ -1,7 +1,8 @@
 //! Local user data that lives outside Spotify's own directories:
 //! an offline/UI cache of Liked Songs and UI/player preferences under
 //! `%LOCALAPPDATA%\mystify` on Windows, `~/Library/Application Support/mystify`
-//! on macOS and `~/.local/share/mystify` on Linux.
+//! on macOS and `~/.local/share/mystify` on Linux. On Android the app gives its own folder to
+//! [`set_root`] and everything lives in `mystify` below it.
 //! The authoritative server-side Liked Songs
 //! collection is fetched through `catalog::load_liked_songs_for` and
 //! modified through `actions`.
@@ -14,17 +15,37 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::OnceLock;
 
+/// The folder an Android app may write to, which the entry point hands over.
+#[cfg(any(target_os = "android", test))]
+static ROOT: OnceLock<PathBuf> = OnceLock::new();
+
+/// Sets the folder that all of the app's data goes under, once, before anything reads a path.
+/// Android has no `HOME`, only what the activity is told: its `filesDir`. Returns the folder
+/// back when one was set before, and that one stays.
+#[cfg(any(target_os = "android", test))]
+pub fn set_root(root: PathBuf) -> Result<(), PathBuf> {
+    ROOT.set(root)
+}
+
 /// The folder of the app where the system keeps such folders.
 fn system_dir(name: &str) -> PathBuf {
+    // Without a root there is no place to write, and the path stays relative like without a `HOME`.
+    #[cfg(target_os = "android")]
+    let base = ROOT.get().cloned();
     #[cfg(windows)]
     let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
     #[cfg(target_os = "macos")]
     let base = std::env::var_os("HOME").filter(|h| !h.is_empty()).map(|h| Path::new(&h).join("Library/Application Support"));
-    #[cfg(not(any(windows, target_os = "macos")))]
+    #[cfg(not(any(windows, target_os = "macos", target_os = "android")))]
     let base = {
         let var = |name| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from);
         var("XDG_DATA_HOME").or_else(|| Some(var("HOME")?.join(".local/share")))
     };
+    below(base, name)
+}
+
+/// `name` below the folder the system keeps such folders in, or beside the program without one.
+fn below(base: Option<PathBuf>, name: &str) -> PathBuf {
     base.map_or_else(|| PathBuf::from(format!(".{name}")), |b| b.join(name))
 }
 const OLD: &str = "rustify";
@@ -272,6 +293,16 @@ mod tests {
         fs::remove_dir_all(base).unwrap();
     }
     use crate::catalog::Track;
+
+    #[test]
+    fn the_root_is_set_once() {
+        let first = std::env::temp_dir().join("mystify-root-first");
+        assert_eq!(set_root(first.clone()), Ok(()));
+        assert_eq!(set_root(std::env::temp_dir().join("mystify-root-second")), Err(std::env::temp_dir().join("mystify-root-second")));
+        assert_eq!(ROOT.get(), Some(&first));
+        assert_eq!(below(ROOT.get().cloned(), "mystify"), first.join("mystify"));
+        assert_eq!(below(None, "mystify"), Path::new(".mystify"));
+    }
 
     #[test]
     fn a_folder_takes_over_its_single_files() {

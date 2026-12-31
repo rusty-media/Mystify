@@ -5,14 +5,14 @@ use rust_glass::winit::window::ResizeDirection;
 const STRIP: f32 = 36.;
 /// Width kept free for the window controls at the right end of the strip.
 const CONTROLS: f32 = 105.;
-pub const OWN_FRAME: bool = !cfg!(target_os = "macos");
+pub const OWN_FRAME: bool = !cfg!(any(target_os = "macos", target_os = "android"));
 
 #[cfg(any(windows, target_os = "macos"))]
 use rust_glass::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 #[cfg(windows)]
 use windows::Win32::{
     Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM},
-    Graphics::Gdi::{GetMonitorInfoW, MonitorFromRect, MONITORINFO, MONITOR_DEFAULTTONEAREST},
+    Graphics::Gdi::{GetMonitorInfoW, MonitorFromRect, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST},
     UI::{
         HiDpi::GetDpiForWindow,
         Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
@@ -214,6 +214,30 @@ fn title_bar(w: &Window, clear: bool, toolbar: bool) {
 pub fn native_frame(_w: &Window, _enabled: bool) {}
 
 #[cfg(windows)]
+unsafe fn fit_maximized_to_work_area(hwnd: HWND, hint: Option<&RECT>) {
+    let mon = match hint {
+        Some(r) => MonitorFromRect(r, MONITOR_DEFAULTTONEAREST),
+        None => MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST),
+    };
+    let mut mi = MONITORINFO {
+        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    if GetMonitorInfoW(mon, &mut mi).as_bool() {
+        let work = mi.rcWork;
+        let _ = SetWindowPos(
+            hwnd,
+            None,
+            work.left,
+            work.top,
+            work.right - work.left,
+            work.bottom - work.top,
+            SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+        );
+    }
+}
+
+#[cfg(windows)]
 unsafe extern "system" fn test_frame(
     hwnd: HWND,
     msg: u32,
@@ -225,28 +249,35 @@ unsafe extern "system" fn test_frame(
     if msg == WM_NCDESTROY {
         let _ = RemoveWindowSubclass(hwnd, Some(test_frame), id);
     }
+    if msg == WM_GETMINMAXINFO && lp.0 != 0 {
+        let res = DefSubclassProc(hwnd, msg, wp, lp);
+        let mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        let mut mi = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        if GetMonitorInfoW(mon, &mut mi).as_bool() {
+            let mmi = &mut *(lp.0 as *mut MINMAXINFO);
+            let work = mi.rcWork;
+            let full = mi.rcMonitor;
+            mmi.ptMaxPosition.x = work.left - full.left;
+            mmi.ptMaxPosition.y = work.top - full.top;
+            mmi.ptMaxSize.x = work.right - work.left;
+            mmi.ptMaxSize.y = work.bottom - work.top;
+        }
+        return res;
+    }
+    if msg == WM_EXITSIZEMOVE && IsZoomed(hwnd).as_bool() {
+        let res = DefSubclassProc(hwnd, msg, wp, lp);
+        fit_maximized_to_work_area(hwnd, None);
+        return res;
+    }
     if msg == WM_DPICHANGED && lp.0 != 0 {
         let was_zoomed = IsZoomed(hwnd).as_bool();
         let suggested = *(lp.0 as *const RECT);
         let res = DefSubclassProc(hwnd, msg, wp, lp);
         if was_zoomed && IsZoomed(hwnd).as_bool() {
-            let mon = MonitorFromRect(&suggested, MONITOR_DEFAULTTONEAREST);
-            let mut mi = MONITORINFO {
-                cbSize: std::mem::size_of::<MONITORINFO>() as u32,
-                ..Default::default()
-            };
-            if GetMonitorInfoW(mon, &mut mi).as_bool() {
-                let work = mi.rcWork;
-                let _ = SetWindowPos(
-                    hwnd,
-                    None,
-                    work.left,
-                    work.top,
-                    work.right - work.left,
-                    work.bottom - work.top,
-                    SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
-                );
-            }
+            fit_maximized_to_work_area(hwnd, Some(&suggested));
         }
         return res;
     }

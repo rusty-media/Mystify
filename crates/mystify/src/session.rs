@@ -1,6 +1,27 @@
 use super::*;
 pub use mystify_core::util::now_ms;
 
+/// Maximum audio files allowed in one Spotify cloud import batch.
+pub const MAX_IMPORT_BATCH: usize = 10;
+
+/// Formats Spotify's cloud import quota as `"X of Y import hours used"`.
+pub fn format_import_quota(q: &mystify_core::cloud_import::ImportQuota) -> String {
+    let total_hours = q.quota_duration_ms / 3_600_000;
+    let used_ms = q.quota_duration_ms.saturating_sub(q.remaining_duration_ms);
+    let used_hours = if used_ms == 0 {
+        0
+    } else {
+        (used_ms + 1_800_000) / 3_600_000
+    };
+    tf(
+        "{used} of {total} import hours used",
+        &[
+            ("used", &used_hours.to_string()),
+            ("total", &total_hours.to_string()),
+        ],
+    )
+}
+
 mod covers;
 mod events;
 
@@ -192,14 +213,52 @@ fn refreshable_playlist_matches_liked_and_playlists_only() {
     assert!(!is_refreshable_playlist(&Route::Home(String::new())));
 }
 
+/// Keep aliases and filtered playback contexts on their containing table's sort setting.
+pub(crate) fn track_sort_scope(uri: &str, route: &Route) -> String {
+    let uri = found::list_of(uri);
+    if uri == LIKED || uri == LIKED_SONGS_URI || uri.starts_with(moods::CONTEXT) {
+        LIKED.to_owned()
+    } else if uri.is_empty() {
+        format!("mystify:tracklist:{}", route.kind_label())
+    } else {
+        uri.to_owned()
+    }
+}
+
+#[test]
+fn track_sort_scopes_share_liked_aliases_and_filtered_contexts() {
+    let route = Route::item(LIKED);
+    for uri in [
+        LIKED.to_owned(),
+        LIKED_SONGS_URI.to_owned(),
+        format!("{}calm", moods::CONTEXT),
+        format!("mystify:found:{LIKED_SONGS_URI}?rain"),
+        format!("mystify:found:{}calm?rain", moods::CONTEXT),
+    ] {
+        assert_eq!(track_sort_scope(&uri, &route), LIKED);
+    }
+    let playlist = "spotify:playlist:abc";
+    assert_eq!(track_sort_scope(playlist, &route), playlist);
+    assert_eq!(track_sort_scope(&format!("mystify:found:{playlist}?rain"), &route), playlist);
+}
+
+#[test]
+fn track_sort_scopes_keep_artist_likes_and_route_kinds_separate() {
+    let search = Route::Search("rain".into());
+    let artist_a = format!("{LIKED_BY}spotify:artist:a");
+    let artist_b = format!("{LIKED_BY}spotify:artist:b");
+    assert_eq!(track_sort_scope(&artist_a, &search), artist_a);
+    assert_ne!(track_sort_scope(&artist_a, &search), track_sort_scope(&artist_b, &search));
+    assert_ne!(track_sort_scope(&artist_a, &search), track_sort_scope(LIKED, &search));
+    assert_eq!(track_sort_scope("", &search), track_sort_scope("", &Route::Search("sun".into())));
+    assert_ne!(track_sort_scope("", &search), track_sort_scope("", &Route::Discover));
+}
+
 impl Desk {
     pub fn playlist_sort_for(&self, uri: &str, liked: bool) -> PlaylistSortSetting {
-        if css::spotify() && self.mixes(uri) {
-            return PlaylistSortSetting::new(PlaylistSort::Custom);
-        }
         self.extra
             .playlist_sort
-            .get(uri)
+            .get(&track_sort_scope(uri, &self.route))
             .copied()
             .unwrap_or_else(|| {
                 if liked {
@@ -208,6 +267,10 @@ impl Desk {
                     PlaylistSortSetting::default()
                 }
             })
+    }
+    pub fn set_playlist_sort(&mut self, uri: &str, sort: PlaylistSortSetting) {
+        self.extra.playlist_sort.insert(track_sort_scope(uri, &self.route), sort);
+        self.save();
     }
     pub fn episode_sort_for(&self, uri: &str) -> EpisodeSort {
         self.extra.show_sort.get(uri).copied().unwrap_or_default()
@@ -232,11 +295,13 @@ impl Desk {
     }
     pub fn playlist_order(&self, l: &PlaylistPage) -> Vec<usize> {
         let liked = l.uri == LIKED;
-        playlist_sort_order(&l.tracks, self.playlist_sort_for(&l.uri, liked))
+        let mut order = playlist_sort_order(&l.tracks, self.playlist_sort_for(&l.uri, liked));
+        self.visible_track_order(&l.uri, &l.tracks, &mut order);
+        order
     }
     pub fn playlist_tracks_ordered(&self, l: &PlaylistPage) -> Vec<Track> {
         let order = self.playlist_order(l);
-        if order.iter().enumerate().all(|(i, &j)| i == j) {
+        if order.len() == l.tracks.len() && order.iter().enumerate().all(|(i, &j)| i == j) {
             l.tracks.clone()
         } else {
             order
@@ -397,6 +462,7 @@ impl PreloadedDesk {
         };
         let player = Player::spawn_with(s.clone(), cache);
         extra.everyday.configure_player(&player, &account, extra.no_local_history);
+        extra.hidden_tracks.configure_player(&player, &account);
         let audio = player.snapshot();
         player.set_volume(prefs.volume);
         player.send(PlayerCommand::SkipDjSpeech(extra.skip_dj_speech));
@@ -683,7 +749,7 @@ impl Desk {
 
     /// Saves only the current playback position on a background thread so periodic ticks never
     /// stall the UI thread or rewrite `interface.json` unnecessarily.
-    fn save_position_async(&mut self) {
+    pub(crate) fn save_position_async(&mut self) {
         if cfg!(test) || self.local.now_playing.as_ref().is_none_or(|t| t.narration.is_some()) {
             return;
         }
@@ -754,6 +820,9 @@ impl Desk {
         }
     }
     pub fn reload(&mut self, r: Route) {
+        if self.v.weekly.busy(r.uri()) {
+            return;
+        }
         if r == Route::Settings {
             self.jobs.cache(false);
             if self.extra.output.is_some() && self.v.outputs.is_none() {
@@ -1731,6 +1800,101 @@ impl Desk {
         }
         self.scan()
     }
+    pub fn open_import_modal(&mut self, ctx: &mut Context, items: Vec<menus::ImportDraft>) {
+        if self.v.offline {
+            ctx.toast(
+                Some(Icon::WarningCircle),
+                tr("Importing to Spotify requires an internet connection."),
+            );
+            return;
+        }
+        if self.v.importing_local {
+            ctx.toast(Some(Icon::Info), tr("An import is already in progress."));
+            return;
+        }
+        self.ensure_import_quota();
+        self.popup(ctx, menus::Menu::ImportModal { items, index: 0 });
+    }
+    pub fn ensure_import_quota(&mut self) {
+        if !self.v.offline && !self.v.import_quota_loading {
+            self.v.import_quota_loading = true;
+            self.jobs.fetch_import_quota();
+        }
+    }
+    pub fn start_import_batch(&mut self, ctx: &mut Context, mut items: Vec<menus::ImportDraft>) {
+        if self.v.offline {
+            ctx.toast(
+                Some(Icon::WarningCircle),
+                tr("Importing to Spotify requires an internet connection."),
+            );
+            return;
+        }
+        if self.v.importing_local || items.is_empty() {
+            return;
+        }
+        items.truncate(MAX_IMPORT_BATCH);
+        let total = items.len();
+        let first_name = items[0].title.clone();
+        self.v.importing_local = true;
+        self.v.import_status = if total > 1 {
+            format!("(1/{total}) {first_name}: {}", tr("Preparing upload…"))
+        } else {
+            format!("{first_name}: {}", tr("Preparing upload…"))
+        };
+        let toast_msg = if total == 1 {
+            tf("Importing {name} to Spotify…", &[("name", &first_name)])
+        } else {
+            tf("Importing {count} files to Spotify…", &[("count", &total.to_string())])
+        };
+        ctx.toast(Some(Icon::Upload), &toast_msg);
+        self.jobs.import_local_batch(items);
+    }
+    pub fn import_local_track(&mut self, ctx: &mut Context, t: &Track) {
+        let Some(path) = local_files::path_for_uri(&t.uri) else {
+            ctx.toast(
+                Some(Icon::Warning),
+                tr("Could not locate this local audio file on disk."),
+            );
+            return;
+        };
+        let artist = if t.artist_names.eq_ignore_ascii_case("Unknown artist")
+            || t.artist_names.eq_ignore_ascii_case("Local Files")
+        {
+            String::new()
+        } else {
+            t.artist_names.clone()
+        };
+        let album = t
+            .album
+            .as_ref()
+            .map(|a| a.name.clone())
+            .filter(|n| !n.eq_ignore_ascii_case("Local Files"))
+            .unwrap_or_default();
+        let cover_bytes = local_files::cover_art_for_path(&path).map(Arc::new);
+        let cover_art = if cover_bytes.is_some() {
+            ImageSet {
+                sources: vec![mystify_core::catalog::ImageSource {
+                    url: format!("mystify-import-art:{}", path.display()),
+                    width: None,
+                    height: None,
+                }],
+            }
+        } else {
+            t.art.clone()
+        };
+        let draft = menus::ImportDraft {
+            path,
+            title: t.title.clone(),
+            artist,
+            album,
+            description: String::new(),
+            duration_ms: t.duration_ms,
+            is_explicit: t.explicit,
+            cover_bytes,
+            cover_art,
+        };
+        self.open_import_modal(ctx, vec![draft]);
+    }
     pub fn sync_tray(&mut self) {
         let a = &self.audio;
         let tip = match a.now_playing.as_ref().filter(|_| a.playing || a.paused) {
@@ -1760,14 +1924,9 @@ impl Desk {
         if ts.is_empty() {
             return;
         }
-        let tracks: Vec<Track> = if self.extra.blocked_artists.is_empty() {
-            ts.to_vec()
-        } else {
-            ts.iter()
-                .filter(|t| !self.track_blocked(t))
-                .cloned()
-                .collect()
-        };
+        let eligible = |t: &&Track| !self.track_blocked(t) && !self.hidden_track(uri, &t.uri);
+        let tracks: Vec<Track> = ts.iter().filter(eligible).cloned().collect();
+        let start = ts.iter().take(idx).filter(eligible).count().min(tracks.len().saturating_sub(1));
         self.dj.cancel();
         self.v.radio_seq = self.v.radio_seq.wrapping_add(1);
         self.v.remote_ab.clear();
@@ -1778,7 +1937,6 @@ impl Desk {
             return;
         }
         // By place, not by song: a list may have the same one twice.
-        let start = ts.iter().take(idx).filter(|t| !self.track_blocked(t)).count().min(tracks.len() - 1);
         self.player
             .play_context(label.into(), uri.into(), tracks, start)
     }
@@ -1942,9 +2100,12 @@ impl Desk {
                 .map(|(l, u, ts)| (l.to_string(), u.to_string(), ts.to_vec())),
         });
         if restore {
+            let hidden = self.hidden_track(r.uri(), &self.prefs.last_track_uri);
             if let Some((_, _, ts)) = data.as_ref() {
-                if let Some(idx) = ts.iter().position(|t| t.uri == self.prefs.last_track_uri) {
-                    let position_ms = self.prefs.last_position_ms.min(ts[idx].duration_ms);
+                let index = ts.iter().position(|t| t.uri == self.prefs.last_track_uri)
+                    .or_else(|| (hidden && !ts.is_empty()).then_some(0));
+                if let Some(idx) = index {
+                    let position_ms = if hidden { 0 } else { self.prefs.last_position_ms.min(ts[idx].duration_ms) };
                     let (label, uri, ts) = data.expect("checked above");
                     let here = if self.extra.no_local_history { Vec::new() } else { self.extra.played.clone() };
                     self.jobs.earlier(here.clone());
@@ -1960,7 +2121,7 @@ impl Desk {
                     return;
                 }
             }
-            if let Some(other) = Route::link(&self.prefs.last_track_uri).filter(|k| *k != r) {
+            if let Some(other) = Route::link(&self.prefs.last_track_uri).filter(|k| *k != r && !hidden) {
                 self.ensure(&other);
                 self.v.restore = Some(other)
             }
@@ -1979,7 +2140,11 @@ impl Desk {
     pub fn tick(&mut self, ctx: &mut Context) {
         if !self.player.has_waker() {
             if let Some(waker) = ctx.waker() {
-                self.player.set_waker(move || waker.wake());
+                self.player.set_waker(move || {
+                    waker.wake();
+                    #[cfg(target_os = "android")]
+                    phone::wake();
+                });
             }
         }
         self.set_net_paused(false);
@@ -2023,6 +2188,7 @@ impl Desk {
         self.poll_playlist_add(ctx);
         self.poll_queued_changes(ctx);
         self.touch_library();
+        self.observe_local_listening();
         self.remember_played();
         self.dj_tick(ctx);
         self.sleep_poll(Some(ctx));
@@ -2210,7 +2376,10 @@ impl Desk {
             self.media = media::Media::start(w, &self.player)
         }
         if let Some(m) = &mut self.media {
-            self.v.media_error = m.sync(&self.audio).is_err()
+            // The phone takes the sound for itself and stays awake for what these controls show, so
+            // there they never show another device.
+            let shown = if cfg!(target_os = "android") { &self.local } else { &self.audio };
+            self.v.media_error = m.sync(shown).is_err()
         }
         if self.v.fullscreen != w.fullscreen().is_some() {
             if self.v.fullscreen {

@@ -154,7 +154,7 @@ fn unknown() -> ProxySettings {
 }
 
 /// Reads the saved choice again if it could not be opened before.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "android"))]
 pub(crate) fn reopen() {
     let mut current = CURRENT.write().unwrap_or_else(|e| e.into_inner());
     if *current == unknown() {

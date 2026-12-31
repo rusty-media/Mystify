@@ -13,7 +13,7 @@
 [![Sponsor on GitHub](https://img.shields.io/badge/Sponsor-GitHub%20Sponsors-ea4aaa?style=flat-square&logo=githubsponsors&logoColor=white)](https://github.com/sponsors/Livasky)
 [![Support on Ko-fi](https://img.shields.io/badge/Ko--fi-Support%20Mystify-ff5e5b?style=flat-square&logo=ko-fi&logoColor=white)](https://ko-fi.com/livasky)
 
-[**Download for Windows**](https://github.com/Angelydapeely56/Mystify/releases/latest) · [**Overview**](#about-mystify) · [**Features**](#core-features) · [**What's new**](#whats-new-in-099) · [**Customize & Build**](#customize--build) · [**Build from source**](#build-from-source)
+[**Download for Windows**](https://github.com/Angelydapeely56/Mystify/releases/latest) · [**Overview**](#about-mystify) · [**Features**](#core-features) · [**What's new**](#whats-new-in-0910) · [**Customize & Build**](#customize--build) · [**Build from source**](#build-from-source)
 
 </div>
 
@@ -37,9 +37,10 @@ Everything you expect from a daily music player lives in one native window: your
 1. Download **`Mystify-*-Setup.exe`** (Windows installer) or **`Mystify-*-Portable.exe`** (standalone, no install required) from [GitHub Releases](https://github.com/Angelydapeely56/Mystify/releases/latest).
 2. *(Optional)* Windows builds are currently unsigned. You can verify your download against **`SHA256SUMS.txt`** on the release page:
    ```powershell
-   Get-FileHash -Algorithm SHA256 -LiteralPath '.\Mystify-0.9.9-Setup.exe'
+   Get-FileHash -Algorithm SHA256 -LiteralPath '.\Mystify-0.9.10-Setup.exe'
    ```
    On a **Mac with Apple silicon** (macOS 12 or newer), download **`Mystify-*-macos-arm64.dmg`** from [the releases of this repository](https://github.com/thanhngochoang/Mystify/releases/latest), open it and drag Mystify into Applications. The app is not notarized by Apple, so macOS blocks it the first time: open **System Settings → Privacy & Security** and choose **Open Anyway**. After an update, macOS may ask again whether Mystify may use the Keychain, where the key to your login is.
+   On a **phone with Android 10 or newer**, download **`Mystify-*-android-arm64.apk`** from the same releases and open it. Android asks once whether your browser may install apps. Mystify says on Home when a new version is out; install that one over it.
 3. Launch Mystify, sign in with your Spotify account, and pick **This computer** in **Devices** to play audio natively. *(Features like Lossless/FLAC audio require a compatible Spotify Premium plan.)*
 
 > **Support development:** Mystify is free and open-source, and every feature stays free for everyone. If you use Mystify daily and want to help support development, you can sponsor on GitHub or leave a voluntary tip on Ko-fi:
@@ -100,7 +101,9 @@ Lyrics are fetched concurrently from Spotify, LyricsPlus, BiniLyrics, and an LRC
 </table>
 
 - **What's New feed:** Click the sparkles button in the header to see recent albums, singles, and EPs from artists you follow, filtered by `All`, `Albums`, or `Singles & EPs`.
+- **Discover Weekly customization:** Use Spotify's genre and mood pills above the tracklist to refresh your recommendations. Click the selected pill again, or choose **All**, to return to the weekly mix. Choices appear when Spotify offers them for your playlist.
 - **Quick discover & Friend Activity:** Sample new music quickly with **Quick discover** and follow what friends are listening to in the side panel.
+- **Discover Weekly dismissals:** Hover a song and click **X** to hide it from that playlist in Mystify. Hidden songs stay hidden for your account on this computer, including during playlist playback. Use **Restore hidden songs** above the list to bring them back. Hiding does not sync dislikes to Spotify.
 - **Private local listening history:** Press `Ctrl+H` to inspect your play history and listening stats (up to 100,000 plays). History stays strictly on your machine in `%LOCALAPPDATA%\mystify\listening\` and can be paused or cleared anytime under **Settings → General**.
 
 ---
@@ -118,12 +121,12 @@ Drag single songs or multi-selections onto sidebar playlists, **Liked Songs**, o
 
 ---
 
-## What's New in 0.9.9
+## What's New in 0.9.10
 
-- **Native Spotify Jam:** Host or join live Spotify Jams right from the **Devices** panel (or by pasting any `spotify.link` / `open.spotify.com/socialsession/...` URL into search), with invite links, live participant avatars, guest playback permissions, kick/leave controls, and Free vs Premium mode handling.
-- **Pitch & Key Shifter popup + cleaner DSP:** Open a floating 12-key piano popup directly from the playback bar, backed by an upgraded WSOLA phase-aligned cubic pitch shifter for cleaner audio quality.
-- **Dedicated Local Music view & performance fixes:** Browse local music by **Overview**, **Songs**, **Albums**, and **Artists** with circular artist cards, plus fixes for local file scrolling lag and duplicate tracks.
-- **Listening stats, offline sync & UI polish:** Weekly recaps and spotlight cards in **Listening stats**, offline playlist indicators and a **Downloaded** Library filter, full **Arabic** (`العربية`) translation, collaborative playlist "Added by" avatars, edge-to-edge Windows 11 `F11` fullscreen, and a quick Library Grid/List view button.
+- **Local files & metadata toolkit:** Import local tracks straight to Spotify Cloud Local Files, fix missing artwork, tags, and lyrics with atomic tag writes, and explore automatically generated local **For you** mixes.
+- **Discover Weekly & sorting:** Filter Discover Weekly by genre/mood pills, dismiss songs locally with one click, and click track column headers across playlists, albums, search, and Liked Songs to sort.
+- **Appearance, Visualizer & Mix editor:** Tune **Glass tint** alongside blur and opacity, switch playback bar **Cover shape** (`Circle` / `Rounded`), choose whether **Dynamic accent from cover art** applies to the **Whole app** or **Lyrics & full-screen** with smooth song-to-song fades, pick **Fluid** moving backgrounds and customizable **Visualizer** styles (`Ring`, `Bars`, `Wave`, `Mirror`) and palettes (`Cover`, `White`, `Rainbow`, `Sunset`), and use the full interactive Mix transition editor in both Liquid Glass and flat Mystify layouts.
+- **Stats charts, preinstalled Song Sections & bug fixes:** Added a **Daily activity** trend chart with daily average line, proportional **Time of day** circles, **By day of week** bars, and a **Top 5 / Top 10** toggle inside Listening stats, bundled a preinstalled **Song Sections** extension (A-B section bookmarking, looping, and Sections-only playlist playback), and fixed collaborative playlists in the `+` menu, full right-click menus in Recently Played, Discord Rich Presence track-start timestamps, multi-monitor maximized cut-off, and faster Bluetooth disconnect recovery.
 
 Read [RELEASE_NOTES.md](RELEASE_NOTES.md) for the full version history.
 
@@ -218,6 +221,94 @@ MACOSX_DEPLOYMENT_TARGET=12.0 cargo build --locked --release -p mystify
 cargo test --locked --workspace
 cargo test --locked --manifest-path vendor/rust-glass/Cargo.toml
 ```
+
+</details>
+
+### Android
+
+> [!NOTE]
+> No release has the Android version yet. The next one does, once the owner has made the key below and given it to GitHub.
+
+<details>
+<summary><b>Make the signing key</b></summary>
+
+A phone installs an update only if it is signed with the same key as the version before. **Whoever loses the key or its password can never update the app again**, so make it once and keep a copy.
+
+Where things are, after the same rules as other keys:
+
+| What | Name | Where |
+|---|---|---|
+| Key file | `mystify-release-keystore.jks` | Your home folder, never in this repository |
+| Name of the key in the file | `mystify` | |
+| Path to the file | `MYSTIFY_ANDROID_KEYSTORE` | `~/.zshenv` |
+| Password | `MYSTIFY_ANDROID_KEYSTORE_PASSWORD` | `~/.zshenv` and your password manager |
+
+The names start with `MYSTIFY_`, so another app built on the same computer never takes this key by mistake.
+
+**1. Make the key.** `keytool` comes with the JDK. It asks for a new password twice. Make a long one with letters and digits only in your password manager, and save it there first.
+
+```bash
+test ! -e ~/mystify-release-keystore.jks && keytool -genkeypair -keystore ~/mystify-release-keystore.jks -storetype PKCS12 -alias mystify -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=Mystify" && chmod 600 ~/mystify-release-keystore.jks
+```
+
+If macOS says `Unable to locate a Java Runtime`, the JDK from Homebrew is not in the path. Add it, here and in the new terminal of step 3, with the version you have in place of 23:
+
+```bash
+export PATH="$(brew --prefix openjdk@23)/bin:$PATH"
+```
+
+**2. Tell the build where it is.** Look first whether the names are there already. This has to say `0`:
+
+```bash
+grep -c MYSTIFY_ANDROID ~/.zshenv
+```
+
+Then add them. The password is not shown while you type it, and does not end up in the history of the shell:
+
+```bash
+read -rs "P?Password: " && printf "export MYSTIFY_ANDROID_KEYSTORE='%s'\nexport MYSTIFY_ANDROID_KEYSTORE_PASSWORD='%s'\n" "$HOME/mystify-release-keystore.jks" "$P" >> ~/.zshenv && chmod 600 ~/.zshenv; unset P
+```
+
+**3. Check it** in a new terminal. It prints the fingerprint of the key, not the password:
+
+```bash
+keytool -list -keystore "$MYSTIFY_ANDROID_KEYSTORE" -storepass:env MYSTIFY_ANDROID_KEYSTORE_PASSWORD -alias mystify
+```
+
+**4. Keep a copy** of `mystify-release-keystore.jks` somewhere other than this computer, such as an attachment in your password manager. Write the fingerprint next to it.
+
+**5. Give it to GitHub.** The `Release` workflow stops without it. Secrets can be replaced there but not read again, so they are no copy. Use the repository that makes the releases:
+
+```bash
+base64 -i "$MYSTIFY_ANDROID_KEYSTORE" | gh secret set MYSTIFY_ANDROID_KEYSTORE_BASE64 -R thanhngochoang/Mystify
+```
+
+```bash
+printf %s "$MYSTIFY_ANDROID_KEYSTORE_PASSWORD" | gh secret set MYSTIFY_ANDROID_KEYSTORE_PASSWORD -R thanhngochoang/Mystify
+```
+
+So that no release is ever signed with another key by mistake, tell the workflow the fingerprint of step 3, the line after `SHA256`. It is not a secret:
+
+```bash
+gh variable set ANDROID_CERT -R thanhngochoang/Mystify
+```
+
+Never commit the file or the password, and never send them in a chat or an issue.
+
+</details>
+
+<details>
+<summary><b>Build the APK</b></summary>
+
+Requires the Android SDK with NDK 28.2.13676358, a JDK, `cargo install cargo-ndk`, and `rustup target add aarch64-linux-android`. Set `ANDROID_HOME` to the SDK, then:
+
+```bash
+cd android && ./gradlew assembleRelease
+```
+
+The APK is in `android/app/build/outputs/apk/release`. Without the two variables above it is called `app-release-unsigned.apk`, and phones refuse to install it. With them, `scripts/package-android.sh` checks the signature and puts the APK with its name for a release and its checksum into `dist/android`.
+
+A phone that has a build with another key, such as one from Android Studio or `assembleDebug`, has to uninstall it before it takes a release. That also removes the sign-in and the downloads.
 
 </details>
 

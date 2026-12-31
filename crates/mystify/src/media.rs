@@ -2,8 +2,11 @@
 //! Now Playing / remote commands.
 #[cfg(windows)]
 use super::*;
-#[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]
+#[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos", target_os = "android")))]
 use super::*;
+
+#[cfg(target_os = "android")]
+pub use crate::phone::Media;
 
 #[cfg(windows)]
 use rust_glass::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -1227,12 +1230,12 @@ mod macos {
 #[cfg(target_os = "macos")]
 pub use macos::Media;
 
-#[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]
+#[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos", target_os = "android")))]
 pub struct Media {
     pub direction: Arc<std::sync::atomic::AtomicI8>,
 }
 
-#[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]
+#[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos", target_os = "android")))]
 impl Media {
     pub fn start(_w: &Window, _player: &Player) -> Option<Self> {
         None
@@ -1242,7 +1245,7 @@ impl Media {
     }
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "android"))]
 fn local_cover_bytes(url: &str) -> Option<Vec<u8>> {
     use std::path::Component;
     let raw = url.strip_prefix("mystify-cover:")?;
@@ -1261,8 +1264,8 @@ fn local_cover_bytes(url: &str) -> Option<Vec<u8>> {
     std::fs::read(&path).ok()
 }
 
-#[cfg(windows)]
-fn fetch_art_bytes(client: &reqwest::blocking::Client, url: &str) -> Option<Vec<u8>> {
+#[cfg(any(windows, target_os = "android"))]
+pub(crate) fn fetch_art_bytes(client: &reqwest::blocking::Client, url: &str) -> Option<Vec<u8>> {
     if let Some(uri) = url.strip_prefix(mystify_core::local_files::LOCAL_ART_PREFIX) {
         let path = mystify_core::local_files::path_for_uri(uri)?;
         let bytes = mystify_core::local_files::cover_art_for_path(&path)?;

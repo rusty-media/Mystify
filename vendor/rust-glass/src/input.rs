@@ -90,6 +90,41 @@ pub enum Event {
     Preedit(String, Option<(usize, usize)>),
     /// A request from assistive technology, such as a screen reader.
     Access(Id, Action),
+    /// The input method has set the whole content of the text field `Id`, which
+    /// must still have focus. Android reports text this way: it changes the
+    /// letters it composed before, and the caret, in place.
+    Field(Id, FieldState),
+}
+
+/// A text field as an input method sees it. Offsets are bytes into `text`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FieldState {
+    /// The text of the field, with what is being composed in it.
+    pub text: String,
+    /// Where the selection starts. Equal to `cursor` when nothing is selected.
+    pub anchor: usize,
+    /// The caret: the end of the selection that moves.
+    pub cursor: usize,
+    /// The part of `text` the input method has not settled yet.
+    pub composing: Option<(usize, usize)>,
+}
+
+/// What kind of text a focused field takes, for an input method.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum FieldKind {
+    #[default]
+    Text,
+    Multiline,
+    Password,
+    Search,
+}
+
+/// The focused text field, given to a host that keeps an input method in step with it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct FocusedField {
+    pub id: Id,
+    pub kind: FieldKind,
+    pub state: FieldState,
 }
 
 /// Text an input method is composing, shown at the caret of the focused
@@ -148,6 +183,9 @@ pub struct Input {
     pub focused: bool,
     /// Text an input method is composing. Persists across frames.
     pub preedit: Option<Preedit>,
+    /// What an input method set in a text field this frame. The field takes it
+    /// with [`Input::take_field`].
+    field: Option<(Id, FieldState)>,
     last_press: f64,
     /// A press and its release in the same frame: the release waits one frame.
     deferred_up: bool,
@@ -157,6 +195,8 @@ pub struct Input {
     deferred_left: bool,
     /// Active primary touch finger id.
     touch_id: Option<u64>,
+    /// Steps of a touch that wait for the next frame, see [`Self::one_step`].
+    waiting: Vec<Event>,
     touch_started_at: f64,
     /// A primary touch finger is currently down.
     pub(crate) touch_active: bool,
@@ -191,6 +231,7 @@ impl Input {
         self.command_scroll = 0.;
         self.keys.clear();
         self.text.clear();
+        self.field = None;
         self.touch_delta = Vec2::ZERO;
         self.touch_ended = false;
         self.touch_cancelled = false;
@@ -204,7 +245,12 @@ impl Input {
             self.middle_released = true;
             self.middle_down = false;
         }
-        for e in events {
+        let waiting = std::mem::take(&mut self.waiting);
+        let mut moved = false;
+        for e in waiting.iter().chain(events) {
+            if self.one_step(e, &mut moved) {
+                continue;
+            }
             match e {
                 Event::PointerMoved(p) => {
                     self.deferred_left = false;
@@ -327,10 +373,12 @@ impl Input {
                     self.preedit = (!t.is_empty()).then(|| Preedit { text: t.clone(), cursor: *c });
                 }
                 Event::Access(..) => {}
+                Event::Field(id, f) => self.field = Some((*id, f.clone())),
                 Event::Modifiers(m) => self.modifiers = *m,
                 Event::Focus(f) => {
                     self.focused = *f;
                     if !*f {
+                        self.waiting.clear();
                         self.touch_id = None;
                         self.touch_active = false;
                         self.deferred_left = false;
@@ -352,9 +400,48 @@ impl Input {
         }
     }
 
+    /// A finger goes down, moves and leaves in frames of their own. Where it went down says what
+    /// is meant, and the way it moved whether it was a swipe. After a slow frame all of that
+    /// arrives at once, and the swipe would be a tap on whatever it ended on.
+    /// Returns whether `e` is dealt with, because it waits for the next frame.
+    fn one_step(&mut self, e: &Event, moved: &mut bool) -> bool {
+        let (Event::TouchStart(id, _) | Event::TouchMove(id, _) | Event::TouchEnd(id, _) | Event::TouchCancel(id)) = e else {
+            return false;
+        };
+        if !self.waiting.is_empty() {
+            self.waiting.push(e.clone());
+            return true;
+        }
+        // The next touch, in the frame in which the one before it left.
+        if self.touch_ended && matches!(e, Event::TouchStart(..)) {
+            self.waiting.push(e.clone());
+            return true;
+        }
+        if self.touch_id != Some(*id) {
+            return false;
+        }
+        match e {
+            Event::TouchMove(..) if self.pressed => {}
+            Event::TouchEnd(..) if self.pressed || *moved => {}
+            Event::TouchEnd(_, p) if self.pointer.is_some_and(|old| old != *p) => {
+                // It moved on the way up.
+                let d = *p - self.pointer.unwrap_or(*p);
+                self.delta += d;
+                self.touch_delta += d;
+                self.pointer = Some(*p);
+            }
+            _ => {
+                *moved |= matches!(e, Event::TouchMove(..));
+                return false;
+            }
+        }
+        self.waiting.push(e.clone());
+        true
+    }
+
     /// Another frame is needed to deliver everything.
     pub(crate) fn pending(&self) -> bool {
-        self.deferred_up || self.deferred_middle_up || self.deferred_left
+        !self.waiting.is_empty() || self.deferred_up || self.deferred_middle_up || self.deferred_left
     }
 
     /// How long the active primary touch has been held down, in seconds.
@@ -373,6 +460,18 @@ impl Input {
         let n = self.keys.len();
         self.keys.retain(|x| x.0 != key);
         n != self.keys.len()
+    }
+
+    /// Returns what an input method set in the text field `id` this frame, and
+    /// removes it. Text fields call it; use it for one of your own.
+    pub fn take_field(&mut self, id: Id) -> Option<FieldState> {
+        match self.field.take() {
+            Some((to, f)) if to == id => Some(f),
+            other => {
+                self.field = other;
+                None
+            }
+        }
     }
 
     /// Returns `true` if the mouse back button was pressed this frame.

@@ -1,7 +1,6 @@
 //! Chips above Liked Songs that narrow it to a genre, a mood or an activity.
 use super::*;
 use pages::is_liked;
-use std::rc::Rc;
 
 /// Fewer songs than this are quicker to find by hand.
 const MIN_SONGS: usize = 3;
@@ -21,16 +20,20 @@ pub struct Moods {
     failed: Option<Instant>,
     chosen: Option<String>,
     open: bool,
-    chips: Option<(Key, Rc<Vec<String>>)>,
-    narrowed: Option<(Key, String, Rc<Vec<usize>>)>,
+    chips: Option<(Key, Arc<Vec<String>>)>,
+    narrowed: Option<(Key, String, Arc<Vec<usize>>)>,
 }
 /// The order of the list and the state of the words. Holding the order keeps its address its own.
-type Key = (Rc<Vec<usize>>, u64);
-fn same(a: &Key, order: &Rc<Vec<usize>>, version: u64) -> bool {
-    Rc::ptr_eq(&a.0, order) && a.1 == version
+type Key = (Arc<Vec<usize>>, u64);
+fn same(a: &Key, order: &Arc<Vec<usize>>, version: u64) -> bool {
+    Arc::ptr_eq(&a.0, order) && a.1 == version
 }
 
 impl Moods {
+    #[cfg(any(target_os = "android", test))]
+    pub fn choose(&mut self, word: Option<String>) {
+        self.chosen = word
+    }
     /// `None` when Spotify didn't answer.
     pub fn loaded(&mut self, tags: Option<HashMap<String, Vec<String>>>, last: bool) {
         self.loading &= !last;
@@ -62,7 +65,7 @@ impl Moods {
         self.tags.get(&track.uri).is_some_and(|tags| tags.iter().any(|t| t == word))
     }
     /// The words that enough songs share, the most common first.
-    fn chips(&mut self, tracks: &[Track], order: &Rc<Vec<usize>>) -> Rc<Vec<String>> {
+    fn chips(&mut self, tracks: &[Track], order: &Arc<Vec<usize>>) -> Arc<Vec<String>> {
         if let Some((_, chips)) = self.chips.as_ref().filter(|(key, _)| same(key, order, self.version)) {
             return chips.clone();
         }
@@ -72,17 +75,17 @@ impl Moods {
         }
         let mut words: Vec<_> = count.into_iter().filter(|(_, n)| *n >= MIN_SONGS).collect();
         words.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
-        let chips = Rc::new(words.into_iter().take(MAX_CHIPS).map(|(w, _)| w.to_owned()).collect::<Vec<_>>());
+        let chips = Arc::new(words.into_iter().take(MAX_CHIPS).map(|(w, _)| w.to_owned()).collect::<Vec<_>>());
         self.chips = Some(((order.clone(), self.version), chips.clone()));
         chips
     }
     /// The songs of `order` that fit the chosen word.
-    fn narrow(&mut self, tracks: &[Track], order: Rc<Vec<usize>>) -> Rc<Vec<usize>> {
+    fn narrow(&mut self, tracks: &[Track], order: Arc<Vec<usize>>) -> Arc<Vec<usize>> {
         let Some(word) = self.chosen.clone() else { return order };
         if let Some((.., songs)) = self.narrowed.as_ref().filter(|(key, w, _)| same(key, &order, self.version) && *w == word) {
             return songs.clone();
         }
-        let songs = Rc::new(order.iter().copied().filter(|&i| self.has(&tracks[i], &word)).collect::<Vec<_>>());
+        let songs = Arc::new(order.iter().copied().filter(|&i| self.has(&tracks[i], &word)).collect::<Vec<_>>());
         if songs.is_empty() {
             // The last one was removed from Liked Songs.
             self.chosen = None;
@@ -100,7 +103,7 @@ fn capitalized(word: &str) -> String {
 
 impl Desk {
     /// Liked Songs in this order, or those of the chosen genre or mood.
-    pub fn narrowed_likes(&mut self, tracks: &[Track], order: Rc<Vec<usize>>) -> Rc<Vec<usize>> {
+    pub fn narrowed_likes(&mut self, tracks: &[Track], order: Arc<Vec<usize>>) -> Arc<Vec<usize>> {
         self.v.moods.narrow(tracks, order)
     }
     /// What the player calls Liked Songs: a filtered list plays on its own.
@@ -110,14 +113,26 @@ impl Desk {
             None => (name.to_owned(), uri.to_owned()),
         }
     }
-    /// One line of chips, and all of them when asked for. Nothing until Spotify has named some.
-    pub fn mood_chips(&mut self, ui: &mut Ui, tracks: &[Track], order: &Rc<Vec<usize>>) {
+    /// The words to choose from as (word, its name, whether it is chosen), the chosen one first.
+    #[cfg(any(target_os = "android", test))]
+    pub fn moods(&mut self, tracks: &[Track], order: &Arc<Vec<usize>>) -> Vec<(String, String, bool)> {
+        self.ask_for_moods(tracks);
+        let words = self.v.moods.chips(tracks, order);
+        let chosen = self.v.moods.chosen.clone().filter(|_| !words.is_empty());
+        let others = words.iter().filter(|w| Some(*w) != chosen.as_ref()).map(|w| (w, false));
+        chosen.iter().map(|w| (w, true)).chain(others).map(|(w, on)| (w.clone(), capitalized(w), on)).collect()
+    }
+    fn ask_for_moods(&mut self, tracks: &[Track]) {
         if !self.v.rendering_old && !self.v.offline {
             let missing = self.v.moods.missing(tracks);
             if !missing.is_empty() {
                 self.jobs.tags(missing);
             }
         }
+    }
+    /// One line of chips, and all of them when asked for. Nothing until Spotify has named some.
+    pub fn mood_chips(&mut self, ui: &mut Ui, tracks: &[Track], order: &Arc<Vec<usize>>) {
+        self.ask_for_moods(tracks);
         let moods = &mut self.v.moods;
         let words = moods.chips(tracks, order);
         if words.is_empty() {
@@ -180,7 +195,7 @@ mod tests {
     #[test]
     fn likes_are_narrowed_to_a_word_and_back() {
         let tracks: Vec<Track> = (0..6).map(|n| Track { uri: format!("spotify:track:{n}"), ..Default::default() }).collect();
-        let order = Rc::new(vec![5, 4, 3, 2, 1, 0]);
+        let order = Arc::new(vec![5, 4, 3, 2, 1, 0]);
         let mut moods = Moods::default();
         assert_eq!(moods.missing(&tracks).len(), 6);
         assert!(moods.missing(&tracks).is_empty(), "asked for once");
@@ -195,7 +210,7 @@ mod tests {
         assert_eq!(*moods.narrow(&tracks, order.clone()), [5, 3, 1]);
         // The last song with that word is gone.
         moods.chosen = Some("rare".into());
-        assert_eq!(moods.narrow(&tracks[..2], Rc::new(vec![1, 0])).len(), 2);
+        assert_eq!(moods.narrow(&tracks[..2], Arc::new(vec![1, 0])).len(), 2);
         assert_eq!(moods.chosen, None);
         assert_eq!(capitalized("indie rock"), "Indie rock");
     }

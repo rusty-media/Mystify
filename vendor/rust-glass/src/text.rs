@@ -324,6 +324,9 @@ impl TextEngine {
     fn load_system_db() -> (fontdb::Database, String, String) {
         let mut db = fontdb::Database::new();
         db.load_system_fonts();
+        // fontdb looks nowhere on Android.
+        #[cfg(target_os = "android")]
+        db.load_fonts_dir("/system/fonts");
         let has =
             |db: &fontdb::Database, name: &str| db.faces().any(|f| f.families.iter().any(|x| x.0 == name));
         let pick =
@@ -338,6 +341,7 @@ impl TextEngine {
                 "Segoe UI Variable",
                 "Segoe UI",
                 "Cantarell",
+                "Roboto",
                 "Noto Sans",
                 "DejaVu Sans",
                 "Arial",

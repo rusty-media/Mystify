@@ -1053,7 +1053,7 @@ impl Engine {
         }
         if self.queue.auto_advance && !self.sleep_at_end {
             let repeat = self.queue.repeat == RepeatMode::Track && self.state.now_playing.as_ref()
-                .is_some_and(|t| !self.queue.listening.is_snoozed(&t.uri));
+                .is_some_and(|t| !self.queue.is_blocked(t));
             let next = if repeat { self.state.now_playing.clone() } else { self.queue.next_track(true) };
             if let Some(track) = next {
                 self.select_for_cast(track);
@@ -1173,6 +1173,36 @@ impl Engine {
             }
             PlayerCommand::SetLocalHistory(on) => self.set_local_history(on),
             PlayerCommand::SetSnoozes(until) => return self.set_snoozes(until),
+            PlayerCommand::SetHiddenTracks(tracks) => {
+                // A prepared handover may have started since the last published snapshot.
+                self.follow_blend();
+                self.queue.set_hidden_tracks(tracks);
+                if self.coming.as_ref().is_some_and(|song| self.queue.is_hidden(&song.track)) {
+                    if self.player.as_ref().is_none_or(|player| player.drop_next()) {
+                        self.coming = None;
+                    } else {
+                        self.follow_blend();
+                    }
+                }
+                let current = self.pending.as_ref().or(self.state.now_playing.as_ref());
+                let from_context = self.sessions.once.is_none() && if self.pending.is_some() {
+                    self.queue.from_context()
+                } else {
+                    self.state.from_context
+                };
+                if from_context && current.is_some_and(|track| self.queue.is_hidden(track))
+                    && (self.state.playing || self.state.audio_loading || self.pending.is_some())
+                {
+                    if !self.apply_meta_command(PlayerCommand::Next) {
+                        self.park_paused(self.state.position_ms);
+                        self.sync_queue_state();
+                        self.publish();
+                    }
+                    return true;
+                }
+                self.sync_queue_state();
+                self.publish();
+            }
             PlayerCommand::SetSmartCrossfade(on) => self.queue.listening.smart_crossfade = on,
             PlayerCommand::SetPauseOnDisconnect(on) => {
                 mystify_audio::playback::protect_output(on);
@@ -1778,7 +1808,7 @@ impl Engine {
                 }
                 // Repeat-one restarts in place.
                 if self.queue.auto_advance && self.queue.repeat == RepeatMode::Track
-                    && !self.state.now_playing.as_ref().is_some_and(|t| self.queue.listening.is_snoozed(&t.uri)) {
+                    && !self.state.now_playing.as_ref().is_some_and(|t| self.queue.is_blocked(t)) {
                     let _ = player.seek_ms(0);
                     player.resume();
                     self.state.position_ms = 0;
@@ -1913,9 +1943,15 @@ impl Engine {
             self.fail("Audio output error: the output device keeps disconnecting".into());
             return;
         }
-        // Mostly it was a restart, which takes the server a moment.
+        // First disconnect (e.g. Bluetooth turned off) switches over almost immediately;
+        // only back off if the output keeps vanishing repeatedly.
         if !cfg!(test) {
-            std::thread::sleep(Duration::from_secs(1));
+            let wait_ms = match self.device_losses.len() {
+                1 => 60,
+                2 => 250,
+                _ => 750,
+            };
+            std::thread::sleep(Duration::from_millis(wait_ms));
         }
         self.pending = self.state.now_playing.clone();
         self.pending_auto = false;

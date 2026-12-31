@@ -15,10 +15,11 @@ mod ui;
 use ui::fields::Act;
 
 const README: &str = include_str!("README.md");
-const EXAMPLES: [(&str, &str); 3] = [
+const EXAMPLES: [(&str, &str); 4] = [
     ("skip-explicit.js", include_str!("examples/skip-explicit.js")),
     ("bookmarks.js", include_str!("examples/bookmarks.js")),
     ("cover-accent.js", include_str!("examples/cover-accent.js")),
+    ("song-sections.js", include_str!("examples/song-sections.js")),
 ];
 const LARGEST: u64 = 2 << 20;
 /// How many songs of the queue extensions see.
@@ -353,7 +354,8 @@ struct Told {
     item_color: Option<u32>,
     context_uri: String,
     at: Instant,
-    queue: *const Vec<mystify_player::UpcomingItem>,
+    /// Where the list was in memory: another place is another list.
+    queue: usize,
 }
 /// A menu that is open, and what extensions put in it.
 struct Opened {
@@ -653,7 +655,7 @@ impl Extensions {
             });
             // The new one does not know the queue yet.
             if let Some(told) = &mut self.told {
-                told.queue = std::ptr::null()
+                told.queue = 0
             }
         }
     }
@@ -912,7 +914,7 @@ impl Desk {
         let volume_bits = audio.volume.to_bits();
         let item_uri = audio.now_playing.as_ref().map_or("", |t| t.uri.as_str());
         let item_color = audio.now_playing.as_ref().and_then(|t| t.color.or_else(|| self.art.color(&t.art)));
-        let queue = Arc::as_ptr(&audio.upcoming);
+        let queue = Arc::as_ptr(&audio.upcoming) as usize;
         let old = self.extensions.told.as_ref();
         // Fast scalar comparison avoids allocating JSON every frame when nothing changed.
         let same = old.is_some_and(|t| {
@@ -931,7 +933,7 @@ impl Desk {
                 && t.context_uri == audio.context_uri
                 && expected.abs_diff(audio.position_ms) < 600
         });
-        let known = old.map_or(std::ptr::null(), |t| t.queue);
+        let known = old.map_or(0, |t| t.queue);
         if !same {
             let item = audio.now_playing.as_ref().map(|t| song(t, item_color));
             let state = json!({
