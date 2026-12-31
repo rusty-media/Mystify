@@ -601,7 +601,8 @@ impl Painter<'_> {
             // exactly where it rests and never hops by a fraction of a pixel
             // when the scale reaches 1.
             let mut rest = (pos + g.pos) * ppp;
-            rest.y = rest.y.round();
+            // A half must not go up in one frame of a scroll and down in the next.
+            rest.y = (rest.y + 0.02).round();
             let at = if moving { about_px + (rest - about_px) * scale } else { rest };
             let Some((e, o)) = self.text.glyph(g, px, at) else { continue };
             // Shift the already rasterized quad, keeping kerning, joins and

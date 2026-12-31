@@ -31,8 +31,11 @@ impl Drop for Phone {
 
 impl Phone {
     async fn new(size: (u32, u32), edges: Insets) -> Self {
+        Self::sharp(size, edges, SHARP as f32).await
+    }
+    async fn sharp(size: (u32, u32), edges: Insets, sharp: f32) -> Self {
         FOR_TESTS.set(true);
-        let mut w = Walk::scaled((size.0 * SHARP, size.1 * SHARP), SHARP as f32).await;
+        let mut w = Walk::scaled(((size.0 as f32 * sharp) as u32, (size.1 as f32 * sharp) as u32), sharp).await;
         w.host.ctx.set_safe_area(edges, 0.);
         w.desk().extra.reduce = true;
         w.desk().extra.skin = Some(Skin::default());
@@ -231,6 +234,47 @@ async fn phone_tour_flat() {
     }
     w.go(Route::home()).await;
     tour_with(&mut w, BIG_PHONE, "flat", false).await
+}
+
+/// While a finger moves a page, everything on it moves by the same whole pixels. Text that is
+/// rounded in another way than the covers next to it hops.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs MYSTIFY_FIXTURE and a GPU"]
+async fn phone_text_does_not_hop_in_a_scroll() {
+    let album = Route::item("spotify:album:water");
+    let same = [2., 2.625, 3.75].map(|sharp| (sharp, album.clone()));
+    let pages = [album, Route::home(), Route::library(), Route::item(LIKED), Route::Settings].map(|page| (3.5, page));
+    for (sharp, page) in same.into_iter().chain(pages) {
+        let mut w = Phone::sharp(SMALL_PHONE, EDGES, sharp).await;
+        w.desk().extra.theme = themes::FLAT.id.into();
+        w.go(page.clone()).await;
+        let wide = w.size.0 as usize;
+        let mut finger = 600.;
+        w.events(&[E::TouchStart(1, vec2(200., finger))]);
+        for _ in 0..30 {
+            finger -= 10.;
+            w.events(&[E::TouchMove(1, vec2(200., finger))])
+        }
+        // The rows of songs without the scroll bar, clear of the bars above and below.
+        let row = |y: usize| y * wide * 4..(y * wide + wide * 9 / 10) * 4;
+        let (top, bottom) = ((200. * sharp) as usize, (560. * sharp) as usize);
+        let mut before = w.host.pixels();
+        let mut moved = 0;
+        for step in 0..24 {
+            finger -= 1. / sharp;
+            w.events(&[E::TouchMove(1, vec2(200., finger))]);
+            let now = w.host.pixels();
+            // Colors may differ by the dither, but nothing may be elsewhere.
+            let differs = |by: usize| {
+                (top..bottom).flat_map(|y| now[row(y)].iter().zip(&before[row(y + by)])).filter(|(a, b)| a.abs_diff(**b) > 8).count()
+            };
+            let (by, wrong) = (0..3).map(|by| (by, differs(by))).min_by_key(|x| x.1).unwrap();
+            assert_eq!(wrong, 0, "{page:?} at {sharp}, step {step}: {wrong} values are not where the page went, {by} pixels up");
+            moved += by;
+            before = now
+        }
+        assert!((23..=25).contains(&moved), "{page:?} at {sharp}: {moved}")
+    }
 }
 
 /// The largest text of Android on a small phone: everything is larger, so there is less room.

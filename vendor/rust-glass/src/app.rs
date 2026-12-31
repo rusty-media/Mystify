@@ -1096,7 +1096,7 @@ impl<A: App> Host<A> {
         self.info.last = last;
         self.info.peak = self.peaks.add(time, last);
         #[cfg(target_os = "android")]
-        self.android.motion.add(last, self.ctx.wants_repaint(), self.app.frame_limit());
+        self.android.motion.add(last, self.ctx.wants_repaint(), self.app.frame_limit(), self.ctx.input.touch_active);
         if let Some(t) = &mut self.trace {
             let g = &self.info.gpu;
             let gpu = g.gpu_ms_last.map_or("-".into(), |ms| format!("{ms:.2}"));
@@ -1423,6 +1423,10 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
             WindowEvent::Touch(t) => {
                 let p = t.location.to_logical::<f32>(ppp);
                 let pos = vec2(p.x, p.y);
+                #[cfg(target_os = "android")]
+                if t.phase == winit::event::TouchPhase::Moved {
+                    self.android.motion.finger_moved();
+                }
                 match t.phase {
                     winit::event::TouchPhase::Started => self.events.push(Event::TouchStart(t.id, pos)),
                     winit::event::TouchPhase::Moved => self.events.push(Event::TouchMove(t.id, pos)),

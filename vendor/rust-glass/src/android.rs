@@ -36,6 +36,9 @@ pub(crate) struct Motion {
     wait: f32,
     /// When the last frame was handed over, and how long the next one can wait before it begins.
     done: Option<std::time::Instant>,
+    /// Reports of a moving finger since the last frame, and how many frames had none, one or more.
+    moves: usize,
+    touched: [usize; 3],
     spare: f32,
 }
 
@@ -46,11 +49,19 @@ impl Motion {
         Some(self.done? + std::time::Duration::from_secs_f32(self.spare / 1000.0))
     }
 
+    pub fn finger_moved(&mut self) {
+        self.moves += 1;
+    }
+
     pub fn waited(&mut self, wait: std::time::Duration) {
         self.wait = wait.as_secs_f32() * 1000.0;
     }
 
-    pub fn add(&mut self, frame: crate::app::FrameTimes, goes_on: bool, limit: Option<std::time::Duration>) {
+    pub fn add(&mut self, frame: crate::app::FrameTimes, goes_on: bool, limit: Option<std::time::Duration>, finger: bool) {
+        let moves = std::mem::take(&mut self.moves);
+        if finger {
+            self.touched[moves.min(2)] += 1;
+        }
         let wait = std::mem::take(&mut self.wait);
         // Some milliseconds stay for frames that take longer. Never more than a frame at 60 Hz.
         self.spare = if frame.interval_ms > 0.0 { (self.spare + wait - 4.0).clamp(0.0, 12.0) } else { 0.0 };
@@ -72,9 +83,10 @@ impl Motion {
             all.sort_by(f32::total_cmp);
             format!("{:.1}/{:.1}", all[all.len() / 2], all[all.len() * 95 / 100])
         };
+        let [none, one, more] = std::mem::take(&mut self.touched);
         waits.sort_by(f32::total_cmp);
         log::info!(
-            "{} frames, median/95% ms: apart {}, interface {}, sending {}, gpu {}, waiting {:.1}/{:.1}, limit {}",
+            "{} frames, median/95% ms: apart {}, interface {}, sending {}, gpu {}, waiting {:.1}/{:.1}, limit {}, finger reports in a frame 0/1/2+: {none}/{one}/{more}",
             frames.len(),
             of(|f| f.interval_ms),
             of(|f| f.ui_ms),

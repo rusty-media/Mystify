@@ -246,6 +246,15 @@ pub fn fitted(ui: &mut Ui, s: &str, style: &TextStyle, w: f32) -> Option<std::rc
             t
         }))
 }
+/// Where text that belongs at `p` is drawn: on whole pixels, which keeps it sharp. A page scrolls
+/// by pixels too, so its text goes along with everything around it. On whole points it would stay
+/// behind and then hop, by three or four pixels on a phone.
+fn on_pixels(ui: &Ui, p: Vec2) -> Vec2 {
+    let ppp = ui.ctx.pixels_per_point;
+    // Halves are common, and must not go up in one frame and down in the next.
+    let snap = |v: f32| (v * ppp + 0.02).round() / ppp;
+    vec2(snap(p.x), snap(p.y))
+}
 fn draw_text(ui: &mut Ui, a: Rect, s: &str, size: f32, weight: Weight, c: Color, mid: bool) {
     if s.is_empty() || a.width() < 4. || !a.intersects(&ui.clip) {
         return;
@@ -259,11 +268,8 @@ fn draw_text(ui: &mut Ui, a: Rect, s: &str, size: f32, weight: Weight, c: Color,
     } else {
         a.left()
     };
-    ui.painter().text(
-        vec2(x.round(), (a.center().y - l.size.y * 0.5).round()),
-        &l,
-        c,
-    );
+    let at = on_pixels(ui, vec2(x, a.center().y - l.size.y * 0.5));
+    ui.painter().text(at, &l, c);
     speak(ui, a, s)
 }
 /// Tells the screen reader of a phone about a text that is painted and not a widget. One on a button
@@ -347,8 +353,8 @@ pub fn artist_links(
                 break;
             }
             let l = ui.layout_text(", ", &style);
-            let y = (a.center().y - l.size.y * 0.5).round();
-            ui.painter().text(vec2(x.round(), y), &l, base);
+            let at = on_pixels(ui, vec2(x, a.center().y - l.size.y * 0.5));
+            ui.painter().text(at, &l, base);
             x += sep_w;
         }
         let max_w = a.right() - x;
@@ -577,7 +583,7 @@ pub fn draw_bio(
             Weight::Regular
         });
         let l = ui.layout_text(&w.text, &style);
-        let pos = vec2((origin.x + w.x).round(), (origin.y + w.y).round());
+        let pos = on_pixels(ui, vec2(origin.x + w.x, origin.y + w.y));
         if let Some(uri) = &w.uri {
             let a = rect(
                 origin.x + w.x,
