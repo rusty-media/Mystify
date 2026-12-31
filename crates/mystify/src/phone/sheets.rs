@@ -45,6 +45,11 @@ impl Choice {
     }
 }
 
+/// The themes to choose from after the default one, the lightest first.
+fn phone_themes() -> impl Iterator<Item = &'static themes::Preset> {
+    std::iter::once(themes::FLAT).chain(themes::PRESETS)
+}
+
 impl Desk {
     /// The sheet that is open, if any.
     pub(super) fn phone_sheet(&mut self, ctx: &mut Context, c: Colors) {
@@ -229,7 +234,7 @@ impl Desk {
             Sheet::Theme => {
                 let now = self.effective_theme();
                 let mut all = vec![Choice { swatch: Some((Color::hex(0x121016), ACCENT)), ..Choice::new(tr("Default"), themes::find(now).is_none()) }];
-                all.extend(themes::PRESETS.iter().map(|p| Choice { swatch: Some((Color::hex(p.base), Color::hex(p.accent))), ..Choice::new(p.name, p.id == now) }));
+                all.extend(phone_themes().map(|p| Choice { swatch: Some((Color::hex(p.base), Color::hex(p.accent))), ..Choice::new(p.name, p.id == now) }));
                 all
             }
         }
@@ -292,7 +297,7 @@ impl Desk {
                 self.prefs.audio_cache_limit_mb = next;
                 self.jobs.apply_cache_limit(next * 1024 * 1024)
             }
-            Sheet::Theme => return self.set_theme(ctx, if i == 0 { "" } else { themes::PRESETS[i - 1].id }),
+            Sheet::Theme => return self.set_theme(ctx, if i == 0 { "" } else { phone_themes().nth(i - 1).map_or("", |p| p.id) }),
         }
         self.save()
     }

@@ -32,6 +32,9 @@ text(ui, name, &song.title, 16., Weight::Medium, c.text);
 - **No other colors in pages.** If one is missing, add a token here.
 - **No blur and no see-through surfaces.** Every token but `scrim` is opaque, and `apply` turns glass into
   plain surfaces. That is what keeps scrolling light.
+- **Flat themes:** when `background_top` equals `background`, `c.flat` is on. Then there are no gradients
+  and shadows, and nothing is drawn behind a page: the window is cleared to `background`. Draw gradients
+  behind pages with `c.backdrop`, which knows that. The theme "Flat" (`themes::FLAT`) is only offered on phones.
 - **Covers:** `c.wash(cover)` gives the color for the top of a page. Draw one gradient from it to
   `background`. Ask when the cover changes and keep the answer.
 - **Changes of theme** need no animation of their own: when the theme fades, the tokens follow.

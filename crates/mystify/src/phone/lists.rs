@@ -13,7 +13,7 @@ impl Desk {
         let c = place.c;
         let root = folder.is_empty();
         let all = across(ui, a);
-        ui.painter().gradient(all, 0., c.background_top, c.background, vec2(0., 0.5));
+        c.backdrop(&mut ui.painter(), all, c.background_top, vec2(0., 0.5));
         let w = a.width();
         let mut below = if root {
             let y = place.top + 8.;
@@ -219,7 +219,7 @@ impl Desk {
         // The color stays behind the head and leaves with it.
         let scrolled = ui.in_rect("list", a, |ui| rust_glass::widgets::scroll::scroll_offset(ui, "page").y).max(0.);
         let head = across(ui, sub(a, 0., -scrolled, w, 420.));
-        ui.painter().gradient(head, 0., wash, c.background, vec2(0., 1.));
+        c.backdrop(&mut ui.painter(), head, wash, vec2(0., 1.));
 
         let art = (w * 0.56).min(232.).min((a.height() * 0.5).max(120.));
         let gone = ((scrolled - art) / 48.).clamp(0., 1.);

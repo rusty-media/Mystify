@@ -119,8 +119,12 @@ fn lengthen(d: &mut Desk) {
 }
 
 async fn tour(size: (u32, u32), light: bool, names: bool) {
-    let tag = format!("phone-{}-{}{}", size.0, if light { "light" } else { "dark" }, if names { "-long" } else { "" });
     let mut w = Phone::new(size, EDGES).await;
+    tour_with(&mut w, size, if light { "light" } else { "dark" }, names).await
+}
+async fn tour_with(w: &mut Phone, size: (u32, u32), look: &str, names: bool) {
+    let light = look == "light";
+    let tag = format!("phone-{}-{look}{}", size.0, if names { "-long" } else { "" });
     if light {
         w.light().await
     }
@@ -135,7 +139,7 @@ async fn tour(size: (u32, u32), light: bool, names: bool) {
         w.check(name);
         n += 1
     };
-    shot(&w, "home");
+    shot(w, "home");
     w.play("water", 1, 74_000, true).await;
     if names {
         let mut tracks: Vec<Track> = w.desk().pages[&Route::item("spotify:album:water")].playback().unwrap().2.to_vec();
@@ -145,7 +149,7 @@ async fn tour(size: (u32, u32), light: bool, names: bool) {
         w.desk().player.send(PlayerCommand::SetPaused(true));
         w.wait().await
     }
-    shot(&w, "home-playing");
+    shot(w, "home-playing");
     for (name, route) in [
         ("library", Route::library()),
         ("playlist", list("m_road")),
@@ -163,24 +167,24 @@ async fn tour(size: (u32, u32), light: bool, names: bool) {
             lengthen(w.desk());
             w.wait().await
         }
-        shot(&w, name)
+        shot(w, name)
     }
     let d = w.desk();
     d.v.expanded = true;
     w.wait().await;
-    shot(&w, "now-playing");
+    shot(w, "now-playing");
     w.desk().v.lyrics_open = true;
     w.wait().await;
-    shot(&w, "lyrics");
+    shot(w, "lyrics");
     w.desk().v.lyrics_open = false;
     w.desk().v.pane = Pane::Queue;
     w.wait().await;
-    shot(&w, "queue");
+    shot(w, "queue");
     w.desk().v.pane = Pane::None;
     w.wait().await;
     let more = tr("More options");
     w.open(more).await;
-    shot(&w, "menu");
+    shot(w, "menu");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -202,6 +206,31 @@ async fn phone_tour_big_dark_with_long_names() {
 #[ignore = "needs MYSTIFY_FIXTURE and a GPU"]
 async fn phone_tour_big_light() {
     tour(BIG_PHONE, true, false).await
+}
+
+/// The theme with one color behind everything, chosen by hand.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs MYSTIFY_FIXTURE and a GPU"]
+async fn phone_tour_flat() {
+    let mut w = Phone::new(BIG_PHONE, EDGES).await;
+    w.go(Route::Settings).await;
+    w.desk().v.phone.sheet = Some(crate::phone::Sheet::Theme);
+    w.wait().await;
+    w.open(themes::FLAT.name).await;
+    assert_eq!(w.desk().extra.theme, themes::FLAT.id);
+    w.desk().v.phone.sheet = None;
+    for route in [Route::home(), Route::library(), Route::item("spotify:album:water")] {
+        w.go(route.clone()).await;
+        // Down the left edge, where nothing but the background is.
+        let (wide, pixels) = (w.size.0 as usize, w.host.pixels());
+        let above_tabs = w.size.1 as usize * 3 / 4;
+        for y in (0..above_tabs).step_by(16) {
+            let at = (y * wide + 2) * 4;
+            assert_eq!(pixels[at..at + 3], [0, 0, 0], "{route:?} at {y}");
+        }
+    }
+    w.go(Route::home()).await;
+    tour_with(&mut w, BIG_PHONE, "flat", false).await
 }
 
 /// The largest text of Android on a small phone: everything is larger, so there is less room.

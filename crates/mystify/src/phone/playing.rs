@@ -1,5 +1,5 @@
 //! Now Playing and the lyrics, over the whole screen.
-use super::{colors::Colors, kit::*, sheets::Sheet};
+use super::{colors::{colors, Colors}, kit::*, sheets::Sheet};
 use crate::*;
 use rust_glass::accessibility::Action;
 
@@ -20,7 +20,7 @@ impl Desk {
             }
         };
         ui.painter().fill(a, 0., c.background);
-        ui.painter().gradient(sub(a, 0., 0., a.width(), a.height() * 0.72), 0., wash, c.background, vec2(0., 1.));
+        c.backdrop(&mut ui.painter(), sub(a, 0., 0., a.width(), a.height() * 0.72), wash, vec2(0., 1.));
         let a = Rect { min: vec2(a.left() + safe.left, a.top() + safe.top), max: vec2(a.right() - safe.right, a.bottom() - safe.bottom) };
         let (w, h) = (a.width(), a.height());
 
@@ -68,7 +68,9 @@ impl Desk {
     }
 
     fn phone_cover(&mut self, ui: &mut Ui, a: Rect, t: &Track) {
-        ui.painter().shadow(a.shrink(10.), 12., 22., Color::black(0.4));
+        if !colors().flat {
+            ui.painter().shadow(a.shrink(10.), 12., 22., Color::black(0.4))
+        }
         self.phone_art(ui, a, &t.art, false, Icon::Music)
     }
 
@@ -263,7 +265,9 @@ impl Desk {
         // Lyrics are white in every theme, so what is behind them stays dark.
         let hue = Color::hex(t.color.or_else(|| self.art.color(&t.art)).unwrap_or(0x4b4460));
         ui.painter().fill(a, 0., Color::hex(0x0d0c11));
-        ui.painter().gradient(a, 0., hue.lerp(Color::BLACK, 0.62), hue.lerp(Color::BLACK, 0.84), vec2(0., 1.));
+        if !colors().flat {
+            ui.painter().gradient(a, 0., hue.lerp(Color::BLACK, 0.62), hue.lerp(Color::BLACK, 0.84), vec2(0., 1.))
+        }
         let a = Rect { min: vec2(a.left() + safe.left, a.top() + safe.top), max: vec2(a.right() - safe.right, a.bottom() - safe.bottom) };
         if sign(ui, "close", a, 4., 4., Icon::ChevronDown, 22., tr("Close panel"), Color::WHITE).clicked() {
             self.v.lyrics_open = false

@@ -60,8 +60,22 @@ presets! {
     "cherry"       "Cherry"              0x17090e 0x240f16 0x3a1823 0x522232 0xffe9ee 0xdcaeb9 0xff6b95;
 }
 
+/// For phones: one color behind everything, without the gradients and shadows of the others, so the
+/// graphics chip covers the screen once per frame. Black costs an OLED display nothing.
+pub const FLAT: &Preset = &Preset {
+    id: "flat",
+    name: "Flat",
+    base: 0x000000,
+    panel: 0x121214,
+    raised: 0x1e1e22,
+    hover: 0x2c2c32,
+    text: 0xffffff,
+    muted: 0xb4b2bc,
+    accent: 0xb9a2ff,
+};
+
 pub fn find(id: &str) -> Option<&'static Preset> {
-    PRESETS.iter().find(|p| p.id == id)
+    PRESETS.iter().chain([FLAT]).find(|p| p.id == id)
 }
 
 impl Preset {
@@ -82,6 +96,7 @@ impl Preset {
             ..Default::default()
         };
         match skin {
+            Skin::Glass if self == FLAT => self.colors(Skin::Spotify),
             // White over glass takes on the color of the backdrop, so the surfaces stay as they are.
             Skin::Glass => CustomTheme {
                 bg_top: Some(Color::hex(self.panel).lerp(Color::hex(self.raised), 0.5)),

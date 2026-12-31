@@ -40,6 +40,9 @@ pub struct Colors {
     pub danger: Color,
     /// Over the page while a sheet is open. The only token that lets something through.
     pub scrim: Color,
+    /// The theme has one color behind everything. Then there are no gradients and shadows either,
+    /// and each pixel is covered as rarely as possible.
+    pub flat: bool,
 }
 
 /// The tokens of the theme that is active on this thread.
@@ -89,21 +92,34 @@ impl Colors {
             line: solid(t.panel_border, surface).unwrap_or(step(0.12)),
             danger: on_any(DANGER),
             scrim: Color::black(0.6),
+            flat: top == background,
         }
     }
 
     /// The top of a page about a cover, which fades to `background` below it: one gradient in place
     /// of a blurred picture. `cover` is `0xRRGGBB`. Ask once per cover.
     pub fn wash(&self, cover: u32) -> Color {
+        if self.flat {
+            return self.background;
+        }
         let texts = [self.text, self.muted].map(luminance);
         let wanted = self.background.lerp(Color::hex(cover), 0.55);
         until(wanted, self.background, |c| texts.iter().all(|&t| contrast(luminance(c), t) >= READABLE))
+    }
+
+    /// The gradient from `top` to `background` behind a page. Flat themes have none: the window is
+    /// cleared to `background` already.
+    pub fn backdrop(&self, painter: &mut rust_glass::Painter, area: Rect, top: Color, to: Vec2) {
+        if !self.flat {
+            painter.gradient(area, 0., top, self.background, to)
+        }
     }
 
     /// Lets the widgets of `rust-glass` use the tokens too. Glass becomes a plain surface, so the
     /// renderer keeps no copies of the picture to blur.
     pub fn apply(&self, ctx: &mut Context) {
         ctx.set_flat_surface(Some(self.overlay));
+        ctx.clear_color = self.background;
         ctx.theme.accent = self.accent;
         ctx.theme.dark = luminance(self.background) < 0.18;
     }

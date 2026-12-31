@@ -44,7 +44,7 @@ impl Mystify {
         let c = colors();
         c.apply(ctx);
         let (screen, safe, keyboard) = (ctx.screen, ctx.safe_area(), ctx.keyboard_height());
-        ctx.background().gradient(screen, 0., c.background_top, c.background, vec2(0., 1.));
+        c.backdrop(&mut ctx.background(), screen, c.background_top, vec2(0., 1.));
         let a = Rect { min: vec2(safe.left, safe.top), max: vec2(screen.right() - safe.right, screen.bottom() - keyboard.max(safe.bottom)) };
         let image = ui_kit::logo(ctx);
         over(ctx, "welcome", Order::Content, a, |ui| {

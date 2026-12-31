@@ -13,7 +13,7 @@ fn themes() -> Vec<(String, CustomTheme)> {
         };
         add("Plain", Base::Plain);
         add("Palette", Base::Palette(Palette::default()));
-        for p in PRESETS {
+        for p in PRESETS.iter().chain([themes::FLAT]) {
             add(p.name, Base::Preset(p))
         }
         for t in themes::shipped() {
@@ -64,6 +64,23 @@ fn the_colors_of_the_desktop_stay_where_they_can() {
     css::set_skin(Skin::default());
     let shown = [c.background, c.surface, c.raised, c.pressed, c.overlay, c.text, c.accent, c.on_accent].map(Color::to_hex);
     assert_eq!(shown, [0, 0x121212, 0x1f1f1f, 0x2a2a2a, 0x282828, 0xffffff, 0x1ed760, 0]);
+}
+
+#[test]
+fn the_flat_theme_has_one_color_behind_everything() {
+    for (skin, _) in Skin::ALL {
+        css::set_skin(skin);
+        css::set_base(Base::Preset(themes::FLAT));
+        let c = colors();
+        assert!(c.flat && c.background == Color::BLACK);
+        assert_eq!(c.wash(0xff8040), c.background, "a cover does not color it");
+        let faces = [c.background, c.surface, c.raised, c.pressed].map(luminance);
+        assert!(faces.is_sorted_by(|a, b| a < b), "they can be told apart: {faces:?}");
+    }
+    css::set_base(Base::Plain);
+    css::set_skin(Skin::Glass);
+    assert!(!colors().flat, "the default keeps its gradient");
+    css::set_skin(Skin::default());
 }
 
 #[test]

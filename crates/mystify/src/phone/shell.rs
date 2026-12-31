@@ -102,7 +102,6 @@ impl Desk {
         self.dj.anchor = rect(ctx.screen.center().x - 18., ctx.screen.bottom() - ctx.safe_area().bottom - 50., 36., 36.);
         self.v.next_transition = None;
         let (screen, safe, keyboard) = (ctx.screen, ctx.safe_area(), ctx.keyboard_height());
-        ctx.background().fill(screen, 0., c.background);
         // Without tabs while somebody types, or nothing would be left of the page.
         let typing = keyboard > 0.;
         let across = screen.width() > screen.height();

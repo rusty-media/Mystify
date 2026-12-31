@@ -30,7 +30,7 @@ impl Desk {
         let c = place.c;
         let w = a.width();
         let all = across(ui, a);
-        ui.painter().gradient(all, 0., c.background_top, c.background, vec2(0., 0.5));
+        c.backdrop(&mut ui.painter(), all, c.background_top, vec2(0., 0.5));
         let data = if let Some(Page::Home(h)) = p { Some(h) } else { None };
         if let Some(h) = data.filter(|h| !h.chips.is_empty()) {
             self.v.chips = h.chips.clone()
@@ -198,7 +198,7 @@ impl Desk {
         let c = place.c;
         let w = a.width();
         let all = across(ui, a);
-        ui.painter().gradient(all, 0., c.background_top, c.background, vec2(0., 0.5));
+        c.backdrop(&mut ui.painter(), all, c.background_top, vec2(0., 0.5));
         let y = place.top + 8.;
         let submit = ui.ctx.input.key(Key::Enter);
         let r = field(ui, "search", sub(a, SIDE, y, w - 2. * SIDE, TOUCH), &mut self.v.query, tr("What do you want to play?"));
