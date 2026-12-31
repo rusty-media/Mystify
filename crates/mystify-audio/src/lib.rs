@@ -11,6 +11,7 @@ pub mod ogg;
 pub mod playback;
 #[cfg(target_os = "linux")]
 mod pulse;
+mod resample;
 mod spectrum;
 pub mod text;
 pub use spectrum::Spectrum;

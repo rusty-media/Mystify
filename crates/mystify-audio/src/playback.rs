@@ -3,6 +3,7 @@ use crate::loudness::{self, Loudness};
 use crate::mix::{Blend, Blender, Phrase, Tempo};
 #[cfg(target_os = "linux")]
 use crate::pulse;
+use crate::resample::Resampler;
 use crate::StreamDecoder;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 #[cfg(target_os = "linux")]
@@ -552,6 +553,7 @@ fn run_stream_producer(
     let max_chunk = (out_rate as usize / 10).max(1) * dst_ch;
     // Fractions of a source frame are counted this finely, so the speed can change a little at a time.
     let one = dst_rate << 16;
+    let resampler = Resampler::new(reader.rate, out_rate);
     let mut generation = 0;
     let mut tempo = Tempo::normal(0);
     let mut made = 0;
@@ -590,9 +592,9 @@ fn run_stream_producer(
             let from = rebuild.map_or(tempo.from, |(leave, _)| leave);
             packet = reader.seek(from.saturating_mul(src_rate) / dst_rate);
         }
-        // Carry the last source frame and fractional phase across packet boundaries.
+        // Carry the frames within reach and the fractional phase across packet boundaries.
         // Decode and resample outside the callback's queue lock.
-        if matches!(packet, Ok(true)) && phase / one + 1 >= (buf.len() / src_ch) as u64 {
+        if matches!(packet, Ok(true)) && phase / one + resampler.reach as u64 >= (buf.len() / src_ch) as u64 {
             buf.extend_from_slice(reader.samples());
             packet = reader.advance();
         }
@@ -601,26 +603,25 @@ fn run_stream_producer(
         let frames = buf.len() / src_ch;
         while chunk.len() < space {
             let i = (phase / one) as usize;
-            if i >= frames || (ready && i + 1 == frames) {
+            if i >= frames || (ready && i + resampler.reach >= frames) {
                 break;
             }
             let frac = (phase % one) as f32 / one as f32;
-            for c in 0..dst_ch {
-                let sc = c % src_ch;
-                let a = buf[i * src_ch + sc];
-                let b = buf[(i + 1).min(frames - 1) * src_ch + sc];
-                chunk.push(a + (b - a) * frac);
-            }
+            let end = chunk.len();
+            chunk.resize(end + dst_ch, 0.);
+            resampler.read(&buf, src_ch, i, frac, &mut chunk[end..]);
             phase += ((src_rate << 16) as f64 * tempo.speed(made)) as u64;
             made += 1;
         }
-        let used = (phase / one).min(frames as u64);
+        let over = !ready && phase / one >= frames as u64;
+        // The next frame still needs some of those before it.
+        let used = (phase / one).min(frames as u64).saturating_sub(resampler.reach as u64 - 1);
         phase -= used * one;
         buf.drain(..used as usize * src_ch);
         if rebuilding {
             if let Some(phrase) = &mut phrase {
                 phrase.write(made as usize * dst_ch - chunk.len(), &chunk);
-                if made < phrase.frames(dst_ch) && (ready || !buf.is_empty()) {
+                if made < phrase.frames(dst_ch) && !over {
                     continue;
                 }
             }
@@ -647,7 +648,7 @@ fn run_stream_producer(
                     ring.head = (ring.head + discard) % ring.data.len();
                     ring.len = keep;
                 }
-                if ring.len() >= max_chunk || !ready && buf.is_empty() {
+                if ring.len() >= max_chunk || over {
                     std::mem::swap(ring, &mut q.samples);
                     if q.rebuild.take().is_some() {
                         std::mem::swap(&mut q.phrase, &mut phrase);
@@ -658,7 +659,7 @@ fn run_stream_producer(
             } else {
                 q.samples.push(&chunk);
             }
-            if !ready && buf.is_empty() {
+            if over {
                 // Stay asleep at EOF so repeat-one can seek back to the start.
                 q.error = packet.as_ref().err().cloned();
                 q.eof = true;
@@ -1029,6 +1030,7 @@ impl Player {
         let mut level = initial_volume.clamp(0., 1.5);
         let mut splice = Splice::new(out_channels as usize, out_rate);
         let mut next = 0;
+        let resampler = Resampler::new(src_rate, out_rate);
         let stream = output.play(out_rate, title, lost.clone(), move |output: &mut [f32]| {
             fx.begin_buffer();
             let frames = output.len() / out_channels as usize;
@@ -1065,17 +1067,9 @@ impl Player {
                 let src_pos = frame as f64 * ratio;
                 let i0 = src_pos.floor() as u64;
                 let frac = (src_pos - i0 as f64) as f32;
-                let i1 = (i0 + 1).min(src_frames.saturating_sub(1));
-                let base0 = i0 as usize * src_channels;
-                let base1 = i1 as usize * src_channels;
                 level += (volume - level).clamp(-fade_step, fade_step);
-                for c in 0..out_ch {
-                    let sc = c % src_channels;
-                    let s0 = *source.get(base0 + sc).unwrap_or(&0.0);
-                    let s1 = *source.get(base1 + sc).unwrap_or(&s0);
-                    output[i * out_ch + c] = s0 + (s1 - s0) * frac;
-                }
                 let out = &mut output[i * out_ch..(i + 1) * out_ch];
+                resampler.read(&source, src_channels, i0 as usize, frac, out);
                 fx.process_frame(out, crate::eq::perceptual_volume(level) * fade);
                 splice.frame(out);
                 frame += 1;
@@ -2097,7 +2091,8 @@ mod blends {
                     q.tempo.position(q.played) * rate as f64 / RATE as f64 % 30_000.
                 };
                 let heard = play(&mut mix, &mut blender, 441)[0] as f64 * 32_767.;
-                if expected < 29_998. && expected > 1. {
+                // Around the jump back to 0 the sound is rounded off.
+                if expected > 20. && expected < 29_980. {
                     assert!((heard - expected).abs() < 1., "at {heard}, not at {expected}");
                 }
             }
