@@ -14,6 +14,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 const FADE_SECS: f32 = 0.12;
+/// Android keeps about 90 ms of sound between the callback and its mixer.
+const HANDED_OVER: Duration = Duration::from_millis(100);
 
 // A missing explicit endpoint must never quietly start playing through
 // the default speakers when the listener has enabled protection.
@@ -1605,6 +1607,7 @@ impl Player {
             PlayerInner::Stream(s) => s.shared.playing.store(false, Ordering::Relaxed),
         }
         let start = Instant::now();
+        let mut heard = false;
         while start.elapsed() < wait {
             let gain = match &self.inner {
                 PlayerInner::Full(f) => f32::from_bits(f.gain.load(Ordering::Relaxed)),
@@ -1613,7 +1616,12 @@ impl Player {
             if gain <= 0.001 {
                 break;
             }
+            heard = true;
             thread::sleep(Duration::from_millis(2));
+        }
+        // What was handed over is not played yet, and closing the output there drops the rest of the fade.
+        if heard && cfg!(target_os = "android") {
+            thread::sleep(HANDED_OVER);
         }
     }
 
