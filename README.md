@@ -37,7 +37,7 @@ Everything you expect from a daily music player lives in one native window: your
 1. Download **`Mystify-*-Setup.exe`** (Windows installer) or **`Mystify-*-Portable.exe`** (standalone, no install required) from [GitHub Releases](https://github.com/Angelydapeely56/Mystify/releases/latest).
 2. *(Optional)* Windows builds are currently unsigned. You can verify your download against **`SHA256SUMS.txt`** on the release page:
    ```powershell
-   Get-FileHash -Algorithm SHA256 -LiteralPath '.\Mystify-0.9.10-Setup.exe'
+   Get-FileHash -Algorithm SHA256 -LiteralPath '.\Mystify-0.10.0-Setup.exe'
    ```
    On a **Mac with Apple silicon** (macOS 12 or newer), download **`Mystify-*-macos-arm64.dmg`** from [the releases of this repository](https://github.com/thanhngochoang/Mystify/releases/latest), open it and drag Mystify into Applications. The app is not notarized by Apple, so macOS blocks it the first time: open **System Settings → Privacy & Security** and choose **Open Anyway**. After an update, macOS may ask again whether Mystify may use the Keychain, where the key to your login is.
    On a **phone with Android 10 or newer**, download **`Mystify-*-android-arm64.apk`** from the same releases and open it. Android asks once whether your browser may install apps. Mystify says on Home when a new version is out; install that one over it.
@@ -121,8 +121,9 @@ Drag single songs or multi-selections onto sidebar playlists, **Liked Songs**, o
 
 ---
 
-## What's New in 0.9.10
+## What's New in 0.10.0
 
+- **Android and Mac:** Mystify now runs on phones with Android 10 or newer, with a layout made for them, and there is a disk image for Macs with Apple silicon.
 - **Local files & metadata toolkit:** Import local tracks straight to Spotify Cloud Local Files, fix missing artwork, tags, and lyrics with atomic tag writes, and explore automatically generated local **For you** mixes.
 - **Discover Weekly & sorting:** Filter Discover Weekly by genre/mood pills, dismiss songs locally with one click, and click track column headers across playlists, albums, search, and Liked Songs to sort.
 - **Appearance, Visualizer & Mix editor:** Tune **Glass tint** alongside blur and opacity, switch playback bar **Cover shape** (`Circle` / `Rounded`), choose whether **Dynamic accent from cover art** applies to the **Whole app** or **Lyrics & full-screen** with smooth song-to-song fades, pick **Fluid** moving backgrounds and customizable **Visualizer** styles (`Ring`, `Bars`, `Wave`, `Mirror`) and palettes (`Cover`, `White`, `Rainbow`, `Sunset`), and use the full interactive Mix transition editor in both Liquid Glass and flat Mystify layouts.
@@ -225,9 +226,6 @@ cargo test --locked --manifest-path vendor/rust-glass/Cargo.toml
 </details>
 
 ### Android
-
-> [!NOTE]
-> No release has the Android version yet. The next one does, once the owner has made the key below and given it to GitHub.
 
 <details>
 <summary><b>Make the signing key</b></summary>
