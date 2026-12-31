@@ -336,7 +336,13 @@ pub(crate) struct PreloadedDesk {
 
 impl PreloadedDesk {
     pub(crate) fn build(s: AuthSession, preloaded: Option<Extras>) -> Self {
-        let prefs = user_data::load_preferences();
+        #[cfg_attr(not(target_os = "android"), allow(unused_mut))]
+        let mut prefs = user_data::load_preferences();
+        #[cfg(target_os = "android")]
+        {
+            // The volume keys of the phone set how loud it is. Nothing here could turn this one up again.
+            prefs.volume = 1.;
+        }
         let mut extra: Extras = match preloaded {
             Some(extra) => extra,
             None => match std::fs::read(extras_path()) {

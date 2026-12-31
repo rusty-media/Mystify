@@ -14,6 +14,7 @@ use session::now_ms;
 use serde_json::{json, Value};
 use std::future::Future;
 use std::io::Read;
+use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::sync::watch;
 use tokio::time::timeout;
 use tokio_tungstenite::{
@@ -740,7 +741,7 @@ enum Request {
         key: AbKey,
         ms: u64,
         queued: Instant,
-        valid: Arc<std::sync::atomic::AtomicBool>,
+        valid: Arc<AtomicBool>,
         completion: mpsc::Sender<Option<u64>>,
     },
     Transfer {
@@ -772,6 +773,25 @@ fn set_error(tx: &watch::Sender<ConnectState>, error: &str) {
         s.error_seq = s.error_seq.wrapping_add(1);
         s.error = Some(error.into());
     });
+}
+
+/// Whether the app plays on without a window, see `phone.rs`.
+static AWAY: AtomicBool = AtomicBool::new(false);
+
+/// Says whether somebody can see the app. Coming back asks who plays at once.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub fn set_away(away: bool) {
+    AWAY.store(away, Ordering::Relaxed)
+}
+
+/// How long to wait before asking who plays. Spotify also tells by itself, so with nobody looking
+/// that is only for news that got lost: each question wakes the radio of a phone.
+fn refresh_every(away: bool, remote_active: bool) -> Duration {
+    Duration::from_secs(match (away, remote_active) {
+        (true, _) => 300,
+        (false, true) => 3,
+        (false, false) => 15,
+    })
 }
 
 fn publish_cluster(
@@ -1017,7 +1037,7 @@ impl Receiver {
     }
     pub(crate) fn seek_ab(&self, key: AbKey, ms: u64) -> ab_repeat::SeekReceipt {
         let (tx, rx) = mpsc::channel();
-        let valid = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let valid = Arc::new(AtomicBool::new(true));
         let _ = self.commands.send(Request::AbSeek {
             key, ms, queued: Instant::now(), valid: valid.clone(), completion: tx,
         });
@@ -1139,9 +1159,14 @@ impl Link {
         let mut ping = None::<Instant>;
         let mut last_state = None;
         let mut last_key = String::new();
+        let mut was_away = false;
+        let mut skipped = false;
         loop {
             let v = tokio::select! {
                 _ = heartbeat.tick() => {
+                    // Every other one is enough to stay connected.
+                    skipped = !skipped && AWAY.load(Ordering::Relaxed);
+                    if skipped { continue; }
                     if ping.is_some() { return Err("Dealer heartbeat timed out"); }
                     self.send(json!({"type":"ping"})).await?;
                     ping = Some(Instant::now());
@@ -1201,12 +1226,9 @@ impl Link {
                                 return Err("Device missing on pause");
                             }
                         }
-                        let every = if remote_active {
-                            Duration::from_secs(3)
-                        } else {
-                            Duration::from_secs(15)
-                        };
-                        if last_refresh.elapsed() >= every {
+                        let away = AWAY.load(Ordering::Relaxed);
+                        let back = std::mem::replace(&mut was_away, away) && !away;
+                        if back || last_refresh.elapsed() >= refresh_every(away, remote_active) {
                             last_refresh = Instant::now();
                             if let Ok(cluster) = self.cluster().await {
                                 remote_active = publish_cluster(view, &cluster, &id, None);
@@ -1338,7 +1360,7 @@ async fn handle_request(req: Request, client: &Client, view: &watch::Sender<Conn
             // Use the existing seek command only after rechecking the currently
             // published playback occurrence and permission. Queued stale seeks
             // are discarded without dispatch; in-flight seeks cannot be recalled.
-            let still_current = || valid.load(std::sync::atomic::Ordering::Acquire)
+            let still_current = || valid.load(Ordering::Acquire)
                 && AbKey::current(&view.borrow(), &key.device).as_ref() == Some(&key);
             let mut ack = None;
             if queued.elapsed() < ab_repeat::SEEK_TIMEOUT && still_current() {
@@ -1376,6 +1398,13 @@ mod tests {
     use mystify_core::proxy::{ProxyMode, ProxySettings};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::{TcpListener, TcpStream};
+
+    #[test]
+    fn nobody_is_asked_who_plays_while_the_app_is_away() {
+        assert_eq!([(false, false), (false, true)].map(|(away, remote)| refresh_every(away, remote).as_secs()), [15, 3]);
+        // The radio of a phone sleeps after about ten seconds without data.
+        assert!([false, true].iter().all(|&remote| refresh_every(true, remote).as_secs() >= 300));
+    }
 
     #[test]
     fn dealer_gzip_and_invalid_request() {
@@ -1495,7 +1524,7 @@ mod tests {
             tracks: Default::default(),
             show_sort: Default::default(),
             cache: AudioCache::default_dir(),
-            net_online: Arc::new(std::sync::atomic::AtomicBool::new(true)),
+            net_online: Arc::new(AtomicBool::new(true)),
         };
         let (tx, mut status) = watch::channel(ConnectState::default());
         let (_cmd_tx, mut cmd_rx) = tokio::sync::mpsc::unbounded_channel();

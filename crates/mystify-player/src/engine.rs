@@ -1910,7 +1910,9 @@ impl Engine {
             } else if changed {
                 self.publish_quiet();
             }
-            match self.rx.recv_timeout(Duration::from_millis(25)) {
+            // With the output stopped nothing moves, and a command ends the wait anyway.
+            let resting = self.player.as_ref().is_some_and(|p| p.rest()) && self.preview.is_none();
+            match self.rx.recv_timeout(Duration::from_millis(if resting { 1000 } else { 25 })) {
                 Ok(cmd) => next_cmd = Some(cmd),
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
                 Err(mpsc::RecvTimeoutError::Disconnected) => {
@@ -1926,7 +1928,9 @@ impl Engine {
     /// or reconfigured, while refusing to loop on a device that keeps vanishing.
     pub(crate) fn reopen_output(&mut self, position_ms: u64) {
         self.reopening_output = true;
-        if self.pause_on_disconnect {
+        // One that went away in a pause shows only when play is pressed, and then music is wanted.
+        let was_silent = self.player.as_ref().is_some_and(|p| p.just_woke());
+        if self.pause_on_disconnect && !was_silent {
             self.park_output(position_ms);
             return;
         }
