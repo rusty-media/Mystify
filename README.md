@@ -37,7 +37,7 @@ Everything you expect from a daily music player lives in one native window: your
 1. Download **`Mystify-*-Setup.exe`** (Windows installer) or **`Mystify-*-Portable.exe`** (standalone, no install required) from [GitHub Releases](https://github.com/Angelydapeely56/Mystify/releases/latest).
 2. *(Optional)* Windows builds are currently unsigned. You can verify your download against **`SHA256SUMS.txt`** on the release page:
    ```powershell
-   Get-FileHash -Algorithm SHA256 -LiteralPath '.\Mystify-0.10.0-Setup.exe'
+   Get-FileHash -Algorithm SHA256 -LiteralPath '.\Mystify-0.10.1-Setup.exe'
    ```
    On a **Mac with Apple silicon** (macOS 12 or newer), download **`Mystify-*-macos-arm64.dmg`** from [the releases of this repository](https://github.com/thanhngochoang/Mystify/releases/latest), open it and drag Mystify into Applications. The app is not notarized by Apple, so macOS blocks it the first time: open **System Settings → Privacy & Security** and choose **Open Anyway**. After an update, macOS may ask again whether Mystify may use the Keychain, where the key to your login is.
    On a **phone with Android 10 or newer**, download **`Mystify-*-android-arm64.apk`** from the same releases and open it. Android asks once whether your browser may install apps. Mystify says on Home when a new version is out; install that one over it.
@@ -120,6 +120,11 @@ Drag single songs or multi-selections onto sidebar playlists, **Liked Songs**, o
 | `Ctrl+H` | Listening history & stats | `Ctrl+Z` | Undo track removal (within 30 s) |
 
 ---
+
+## What's New in 0.10.1
+
+- **Sound:** High tones stay clean when the output runs at another sample rate than the song. On Android, songs play at full volume and fade out without a click when you skip.
+- **Battery on Android:** The phone can rest while music is paused or Mystify is in the background.
 
 ## What's New in 0.10.0
 
